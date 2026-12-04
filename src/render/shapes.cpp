@@ -1,6 +1,7 @@
 #include "render/shapes.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <initializer_list>
@@ -366,12 +367,113 @@ void BuildSnowman(const sim::World& world, const sim::Snowman& m, std::vector<Sh
     }
 }
 
+
+// The round snowman (a big ball on two small legs), after the artwork
+// Snowman.svg: body circle centre (136, 137), radius 90 in its units. He looks
+// left, wears a red bucket and two odd buttons for eyes. His look is fixed.
+void BuildRoundSnowman(const sim::World& world, const sim::RoundSnowman& m, std::vector<Shape>& out) {
+    const sim::Snowball& body = world.snowballs()[m.body];
+    const float age = static_cast<float>(world.time() - body.decoratedAt);
+    float k = std::clamp(age / 0.5f, 0.0f, 1.0f);
+    k = k * k * (3.0f - 2.0f * k);
+    if (k <= 0.0f) return;
+    const float R = body.radius;
+    // Artwork units -> screen.
+    auto at = [&](float x, float y) {
+        return sim::Vec2{body.pos.x + (x - 136.07f) / 90.0f * R, body.pos.y + (y - 137.0f) / 90.0f * R};
+    };
+    auto u = [&](float v) { return v / 90.0f * R * k; };  // a size, popping in
+    auto rgb = [](unsigned hex) {
+        return Rgb{static_cast<float>((hex >> 16) & 0xFF) / 255.0f, static_cast<float>((hex >> 8) & 0xFF) / 255.0f,
+                   static_cast<float>(hex & 0xFF) / 255.0f};
+    };
+    auto disc = [&](sim::Vec2 c, Rgb col, float rad, float shine = 0.2f) {
+        out.push_back(mk(c.x, c.y, rad, rad, 0.0f, col.r, col.g, col.b, 1.0f, shine, kCapsule, 0.0f));
+    };
+    auto polyline = [&](std::initializer_list<sim::Vec2> pts, float halfWidth, Rgb col) {
+        const sim::Vec2* prev = nullptr;
+        for (const sim::Vec2& p : pts) {
+            if (prev) Capsule(out, *prev, p, halfWidth, col, 0.1f, 1.0f);
+            prev = &p;
+        }
+    };
+
+    // Twig arms (Hand_L, Hand_R): a stick and three fingers each.
+    const Rgb twig = rgb(0x7A4104);
+    const float tw = std::max(1.0f, u(3.0f));
+    for (const auto& arm : {std::array<sim::Vec2, 5>{at(49.5f, 127.3f), at(22.5f, 121.3f), at(6.0f, 127.3f),
+                                                     at(3.0f, 118.8f), at(16.0f, 105.3f)},
+                            std::array<sim::Vec2, 5>{at(204.1f, 136.5f), at(250.1f, 124.5f), at(256.1f, 108.0f),
+                                                     at(270.1f, 118.0f), at(267.1f, 130.5f)}}) {
+        // The stick grows out of the body as he pops in.
+        const sim::Vec2 hand = arm[0] + (arm[1] - arm[0]) * k;
+        polyline({arm[0], hand}, tw, twig);
+        for (int f = 2; f < 5; ++f) polyline({hand, hand + (arm[f] - arm[1]) * k}, tw, twig);
+    }
+
+    // Smile: a curve of coal dots (centre x, y, radius).
+    static constexpr float kSmile[][3] = {
+        {146.6f, 129.0f, 2.5f}, {142.1f, 135.0f, 2.0f}, {135.6f, 140.5f, 2.5f}, {127.6f, 143.5f, 2.5f},
+        {120.7f, 146.5f, 3.0f}, {112.6f, 146.5f, 2.5f}, {104.1f, 147.0f, 2.0f}, {95.1f, 146.0f, 2.0f},
+        {87.6f, 143.5f, 2.5f},  {80.6f, 140.5f, 2.5f},  {76.1f, 137.0f, 2.0f},  {72.1f, 133.0f, 2.0f},
+        {67.6f, 127.5f, 2.5f},  {65.1f, 122.0f, 2.0f},  {64.1f, 117.0f, 2.0f}};
+    for (const auto& d : kSmile) disc(at(d[0], d[1]), rgb(0x141414), std::max(0.7f, u(d[2])), 0.15f);
+
+    // Button eyes (Eye_R_2 green, Eye_R blue) with four holes each.
+    const Rgb hole{0.9f, 0.94f, 1.0f};
+    struct Eye {
+        float x, y, r, angle;
+        unsigned color;
+    };
+    for (const Eye& e : {Eye{93.5f, 80.5f, 8.2f, 0.55f, 0x63C637}, Eye{129.4f, 93.3f, 10.6f, -0.9f, 0x2166C1}}) {
+        const sim::Vec2 c = at(e.x, e.y);
+        disc(c, rgb(e.color), u(e.r), 0.35f);
+        const float hr = std::max(0.5f, u(e.r * 0.15f)), hd = u(e.r * 0.3f);
+        for (int h = 0; h < 4; ++h) {
+            const float a = e.angle + static_cast<float>(h) * 1.5708f;
+            disc(c + sim::Vec2{std::cos(a), std::sin(a)} * hd, hole, hr, 0.0f);
+        }
+    }
+
+    // Carrot nose (Carrot_Nose): pointing left and a little up, outlined.
+    {
+        const sim::Vec2 base = at(108.0f, 110.0f), tip = at(44.0f, 88.0f);
+        const sim::Vec2 d = tip - base;
+        const float half = sim::length(d) * 0.5f * k;
+        const float ang = std::atan2(d.y, d.x);
+        const sim::Vec2 c = base + d * (0.5f * k);
+        const float o = std::max(1.0f, u(3.0f));
+        const Rgb line = rgb(0x7C270F), fill = rgb(0xFF9B59);
+        const sim::Vec2 dir{std::cos(ang), std::sin(ang)};
+        out.push_back(mk(c.x + dir.x * o * 0.5f, c.y + dir.y * o * 0.5f, half + o * 1.6f, u(13.0f) + o * 1.3f, ang,
+                         line.r, line.g, line.b, 1.0f, 0.0f, kTriangle, 0.0f));
+        out.push_back(mk(c.x, c.y, half, u(13.0f), ang, fill.r, fill.g, fill.b, 1.0f, 0.0f, kTriangle, 0.0f));
+    }
+
+    // Red bucket (Bucket): upside down on the right of the top, leaning
+    // right, outlined, with a dent line across.
+    {
+        const float tilt = 0.36f;
+        const sim::Vec2 up{std::sin(tilt), -std::cos(tilt)};
+        const sim::Vec2 bottom = at(154.5f, 62.0f);
+        const float hw = u(25.0f), hl = u(36.5f), o = std::max(1.0f, u(3.0f));
+        const sim::Vec2 c = bottom + up * hw;
+        const Rgb line = rgb(0x810F0D), fill = rgb(0xFF4848);
+        out.push_back(mk(c.x, c.y, hl + o * 1.2f, hw + o, tilt, line.r, line.g, line.b, 1.0f, 0.0f, kTrapezoid, 0.0f));
+        out.push_back(mk(c.x, c.y, hl, hw, tilt, fill.r, fill.g, fill.b, 1.0f, 0.15f, kTrapezoid, 0.0f));
+        const sim::Vec2 a = c + (at(128.8f, 39.7f) - c) * k, b = c + (at(147.7f, 37.6f) - c) * k,
+                        e = c + (at(166.7f, 44.6f) - c) * k;
+        polyline({a, b, e}, std::max(0.7f, u(3.0f)), line);
+    }
+}
+
 }  // namespace
 
 std::vector<Shape> Build(const sim::World& world) {
     std::vector<Shape> out;
     BuildGarlands(world, out);
     for (const sim::Snowman& m : world.snowmen()) BuildSnowman(world, m, out);
+    for (const sim::RoundSnowman& m : world.roundSnowmen()) BuildRoundSnowman(world, m, out);
 
     // The wiper: arm, blade holder, rubber blade and the pivot cap. While it
     // moves, the outer half of the blade flexes back against the motion and

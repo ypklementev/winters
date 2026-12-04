@@ -10,6 +10,9 @@ constexpr float kRestitution = 0.05f;
 constexpr float kSteepContact = 0.6f;  // |normal.y| above this => sticky stacking contact
 constexpr float kSlideFriction = 0.3f;
 constexpr float kSmallerBy = 0.92f;    // each snowman ball must be < 92% of the one below
+constexpr float kRoundBodyRatio = 1.4f;  // round snowman: body at least this many leg radii
+constexpr float kRoundLegsAlike = 0.25f; // legs differ by at most this (of the bigger one)
+constexpr float kRoundLegsLevel = 0.35f; // leg centres differ in height by at most this (of a leg radius)
 }  // namespace
 
 int findBall(const std::vector<Snowball>& balls, std::uint32_t id) {
@@ -118,6 +121,40 @@ std::vector<Snowman> findSnowmen(const std::vector<Snowball>& balls) {
         const Snowball& h = balls[static_cast<std::size_t>(head)];
         if (m.radius > b.radius * kSmallerBy || h.radius > m.radius * kSmallerBy) continue;
         out.push_back({base, static_cast<std::size_t>(mid), static_cast<std::size_t>(head)});
+    }
+    return out;
+}
+
+std::vector<RoundSnowman> findRoundSnowmen(const std::vector<Snowball>& balls) {
+    std::vector<RoundSnowman> out;
+    for (std::size_t body = 0; body < balls.size(); ++body) {
+        const Snowball& b = balls[body];
+        if (b.held || b.parent == 0) continue;
+        // One touching leg on each side, both lower than the body's centre.
+        int left = -1, right = -1;
+        bool extra = false;
+        for (std::size_t i = 0; i < balls.size(); ++i) {
+            const Snowball& l = balls[i];
+            if (i == body || l.held) continue;
+            if (l.radius * kRoundBodyRatio > b.radius) continue;
+            if (length(l.pos - b.pos) > b.radius + l.radius + 2.0f * b.scale) continue;
+            if (l.pos.y < b.pos.y + 0.3f * b.radius) continue;
+            int& side = l.pos.x < b.pos.x ? left : right;
+            if (side >= 0) extra = true;
+            side = static_cast<int>(i);
+        }
+        if (extra || left < 0 || right < 0) continue;
+        const Snowball& l = balls[static_cast<std::size_t>(left)];
+        const Snowball& r = balls[static_cast<std::size_t>(right)];
+        if (b.parent != l.id && b.parent != r.id) continue;
+        const float legMax = std::max(l.radius, r.radius);
+        if (std::abs(l.radius - r.radius) > kRoundLegsAlike * legMax) continue;
+        if (std::abs(l.pos.y - r.pos.y) > kRoundLegsLevel * legMax) continue;
+        // Nothing stuck on top of the body (that would be a sculpture, not him).
+        bool topped = false;
+        for (const Snowball& o : balls) topped = topped || (o.parent == b.id && o.pos.y < b.pos.y);
+        if (topped) continue;
+        out.push_back({body, static_cast<std::size_t>(left), static_cast<std::size_t>(right)});
     }
     return out;
 }

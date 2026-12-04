@@ -29,7 +29,7 @@ struct Snowball {
     float impactSpeed = 0.0f;  // hardest hit this step (px/s), for shattering
     float settleTime = 0.0f;   // how long it has rested on a candidate parent
     std::uint32_t settleOn = 0;
-    double decoratedAt = -1.0; // world time it became a snowman's head (-1 = not)
+    double decoratedAt = -1.0; // world time it became a snowman's head / round body (-1 = not)
     SnowmanOverride look;      // this snowman's own outfit (worn while the ball is a head)
 
     // Moved by someone else this step (cursor or parent): infinite mass.
@@ -51,5 +51,13 @@ struct Snowman {
     std::size_t base, middle, head;
 };
 std::vector<Snowman> findSnowmen(const std::vector<Snowball>& balls);
+
+// A round snowman: one big ball sitting on two small "legs" of about the same
+// size at about the same height, touching both, with nothing on top. The body
+// must already be stuck to one of the legs. It always wears its own outfit.
+struct RoundSnowman {
+    std::size_t body, legLeft, legRight;
+};
+std::vector<RoundSnowman> findRoundSnowmen(const std::vector<Snowball>& balls);
 
 }  // namespace sim
