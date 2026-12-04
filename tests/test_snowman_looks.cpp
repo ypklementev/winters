@@ -265,6 +265,13 @@ TEST(round_snowman_stands_has_no_outfit_menu_and_is_carried_by_a_leg) {
     const Snowball& r = w.snowballs()[m.legRight];
     CHECK(std::abs(b.pos.x - 0.5f * (l.pos.x + r.pos.x)) < 1.0f);  // sits evenly
     CHECK(std::abs(l.pos.y + l.radius - 900.0f) < 2.0f);           // legs on the floor
+    CHECK(std::abs(r.pos.y - l.pos.y) < 0.5f);
+    // His pose: legs spread apart, their centres on the body's rim, the body
+    // sunk between them but clear of the floor.
+    CHECK(r.pos.x - l.pos.x > l.radius + r.radius + 5.0f);
+    CHECK(std::abs(length(l.pos - b.pos) - b.radius) < 1.0f);
+    CHECK(std::abs(length(r.pos - b.pos) - b.radius) < 1.0f);
+    CHECK(b.pos.y + b.radius < 900.0f);
     // No outfit menu for him, but his bucket can be grabbed like a hat.
     CHECK(w.snowmanAt(b.pos) == 0);
     CHECK(w.hitTest({b.pos.x + b.radius * 0.4f, b.pos.y - b.radius * 1.2f}) == HitKind::Snowball);
@@ -295,6 +302,8 @@ TEST(round_snowman_comes_apart_and_is_built_again_by_hand) {
     drag(w, {900.0f, 700.0f}, {900.0f, 862.0f}, 0.4f);
     release(w, {900.0f, 862.0f}, 2.0f);
     CHECK(w.roundSnowmen().empty());
+    REQUIRE(w.snowballs().size() == 3);  // the legs it was sunk into are still there
+    for (const Snowball& b : w.snowballs()) CHECK(b.pos.y + b.radius <= 901.0f);
 
     // Move the right leg a little further out: the legs no longer touch.
     p = ball(w, rightLeg).pos;

@@ -24,10 +24,22 @@ void FrameInstances::build(const sim::World& world) {
         flakes[i] = {f.x[i], f.y[i], r, alpha, f.angle[i], f.squash(i), static_cast<float>(f.sprite[i]), gain};
     }
 
+    // Lower balls first, so a snowman's upper balls overlap the ones they sit
+    // in; a round snowman's legs go right after his body (they're in front).
+    const auto& sb = world.snowballs();
+    order_.resize(sb.size());
+    for (size_t i = 0; i < sb.size(); ++i) order_[i] = {sb[i].pos.y, i};
+    for (const sim::RoundSnowman& m : world.roundSnowmen()) {
+        const float y = sb[m.body].pos.y;
+        order_[m.legLeft].first = y - 0.002f;
+        order_[m.legRight].first = y - 0.001f;
+    }
+    std::sort(order_.begin(), order_.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
     balls.clear();
-    for (const sim::Snowball& b : world.snowballs()) balls.push_back({b.pos.x, b.pos.y, b.radius, b.angle});
-    // Lower balls first, so a snowman's upper balls overlap the ones they sit in.
-    std::sort(balls.begin(), balls.end(), [](const BallInstance& a, const BallInstance& b) { return a.y > b.y; });
+    for (const auto& o : order_) {
+        const sim::Snowball& b = sb[o.second];
+        balls.push_back({b.pos.x, b.pos.y, b.radius, b.angle});
+    }
 
     // Smooth outline: corner heights are averages of neighbouring cells;
     // ends next to a hidden/absent cell are rounded down.
@@ -54,7 +66,7 @@ void FrameInstances::build(const sim::World& world) {
     shapes.clear();
     for (const shapes::Shape& sh : shapes::Build(world)) {
         shapes.push_back({sh.cx, sh.cy, sh.halfLength, sh.halfWidth, sh.angle, sh.r, sh.g, sh.b, sh.alpha, sh.shine,
-                          static_cast<float>(sh.type), 0.0f});
+                          static_cast<float>(sh.type), sh.extra});
     }
 }
 

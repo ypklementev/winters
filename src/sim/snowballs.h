@@ -31,12 +31,16 @@ struct Snowball {
     std::uint32_t settleOn = 0;
     double decoratedAt = -1.0; // world time it became a snowman's head / round body (-1 = not)
     SnowmanOverride look;      // this snowman's own outfit (worn while the ball is a head)
+    bool posed = false;        // its offset is set by a round snowman's pose, not by settling
+    std::uint32_t pose = 0;    // round snowman (body id) it is part of: the parts overlap without
+                               // pushing each other, also while being pulled apart
 
     // Moved by someone else this step (cursor or parent): infinite mass.
     bool kinematic() const { return held || parent != 0; }
 };
 
-// Ball-ball collision resolution. Bonded pairs (parent/child) are skipped;
+// Ball-ball collision resolution. Bonded pairs (parent/child) and parts of the
+// same round snowman are skipped;
 // kinematic balls push others but are not pushed. Records impact speeds.
 // Near-vertical contacts are sticky (no sliding, purely vertical separation).
 void resolveBallContacts(std::vector<Snowball>& balls, int iterations);

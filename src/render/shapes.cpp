@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdint>
 #include <initializer_list>
+#include <iterator>
 
 #include "sim/world.h"
 
@@ -117,6 +118,43 @@ void BuildGarlands(const sim::World& world, std::vector<Shape>& out) {
 
 
 constexpr Rgb kCoal{0.08f, 0.08f, 0.09f};
+
+// Any triangle (flat): the edge a-b becomes the base, c the apex.
+void Triangle(std::vector<Shape>& out, sim::Vec2 a, sim::Vec2 b, sim::Vec2 c, Rgb col) {
+    const sim::Vec2 e = b - a;
+    const float len = sim::length(e);
+    if (len < 1e-4f) return;
+    sim::Vec2 dir = e * (1.0f / len);
+    sim::Vec2 perp{-dir.y, dir.x};  // the shape's local +y
+    const sim::Vec2 m = (a + b) * 0.5f;
+    float ay = sim::dot(c - m, perp);
+    if (ay > 0.0f) {  // the apex must be on the local -y side
+        dir = dir * -1.0f;
+        perp = perp * -1.0f;
+        ay = -ay;
+    }
+    if (ay > -1e-4f) return;
+    const float hl = len * 0.5f, hw = -ay * 0.5f;
+    const sim::Vec2 o = m + perp * (ay * 0.5f);
+    Shape sh = mk(o.x, o.y, hl, hw, std::atan2(dir.y, dir.x), col.r, col.g, col.b, 1.0f, 0.0f, kAnyTriangle, 0.0f);
+    sh.extra = sim::dot(c - m, dir) / hl;
+    out.push_back(sh);
+}
+
+// A polygon that is star-shaped around `centre`, as a fan of triangles.
+template <typename Points>
+void Polygon(std::vector<Shape>& out, const Points& pts, sim::Vec2 centre, Rgb col) {
+    for (std::size_t i = 0; i < pts.size(); ++i) Triangle(out, pts[i], pts[(i + 1) % pts.size()], centre, col);
+}
+
+// Round-cornered line through the points (closed: back to the first one).
+template <typename Points>
+void Stroke(std::vector<Shape>& out, const Points& pts, float halfWidth, Rgb col, bool closed) {
+    const std::size_t n = pts.size();
+    for (std::size_t i = 0; i + 1 < n + (closed ? 1u : 0u); ++i) {
+        Capsule(out, pts[i], pts[(i + 1) % n], halfWidth, col, 0.05f, 1.0f);
+    }
+}
 constexpr float kPiF = 3.14159265f;
 
 sim::Vec2 Dir(float angle) { return {std::cos(angle), std::sin(angle)}; }
@@ -435,35 +473,46 @@ void BuildRoundSnowman(const sim::World& world, const sim::RoundSnowman& m, std:
         }
     }
 
-    // Carrot nose (Carrot_Nose): pointing left and a little up, outlined.
+    // Carrot nose and the crumpled red bucket: outlines traced from the
+    // artwork (Carrot_Nose, Bucket), filled flat and stroked like it.
+    static constexpr float kCarrot[][2] = {
+        {47.6f, 84.3f},   {51.5f, 85.2f},   {57.8f, 86.6f},   {65.9f, 88.4f},   {74.9f, 90.4f},   {84.1f, 92.5f},
+        {92.8f, 94.6f},   {100.2f, 96.5f},  {105.6f, 98.0f},  {109.0f, 100.0f}, {111.3f, 103.2f}, {112.4f, 107.0f},
+        {112.4f, 111.2f}, {111.4f, 115.2f}, {109.4f, 118.8f}, {106.6f, 121.3f}, {103.1f, 122.5f}, {97.6f, 121.6f},
+        {89.6f, 118.8f},  {80.1f, 114.4f},  {70.0f, 109.3f},  {60.3f, 104.0f},  {51.8f, 99.0f},   {45.6f, 95.1f},
+        {42.6f, 92.8f},   {41.2f, 89.7f},   {41.5f, 86.6f},   {43.6f, 84.4f}};
+    static constexpr float kBucket[][2] = {
+        {152.2f, 70.1f}, {144.1f, 68.0f}, {136.6f, 64.8f}, {129.9f, 61.2f}, {124.5f, 57.6f}, {120.8f, 54.5f},
+        {119.2f, 50.9f}, {121.7f, 46.1f}, {123.7f, 43.6f}, {125.9f, 41.5f}, {128.5f, 39.9f}, {130.8f, 36.4f},
+        {130.8f, 32.8f}, {133.7f, 30.6f}, {139.5f, 26.7f}, {142.6f, 23.4f}, {145.4f, 20.0f}, {147.6f, 17.0f},
+        {149.1f, 13.3f}, {149.9f, 8.1f},  {152.1f, 3.8f},  {158.8f, 3.0f},  {163.6f, 3.0f},  {168.4f, 3.1f},
+        {173.3f, 3.3f},  {178.2f, 3.8f},  {183.2f, 4.6f},  {187.1f, 6.1f},  {190.8f, 8.7f},  {194.0f, 12.0f},
+        {196.6f, 15.4f}, {198.4f, 18.4f}, {198.9f, 25.2f}, {197.9f, 34.7f}, {196.2f, 46.5f}, {194.2f, 58.3f},
+        {192.1f, 67.6f}, {190.2f, 72.1f}, {183.3f, 73.4f}, {177.6f, 73.3f}, {170.4f, 72.7f}, {161.9f, 71.6f}};
+    static constexpr float kCrease[][2] = {{128.8f, 39.7f}, {131.5f, 38.8f}, {135.2f, 38.0f}, {139.4f, 37.4f},
+                                           {143.8f, 37.2f}, {147.7f, 37.6f}, {152.2f, 38.7f}, {156.2f, 40.1f},
+                                           {159.9f, 41.7f}, {163.4f, 43.2f}, {166.7f, 44.6f}};
+    const float stroke = std::max(0.8f, u(3.0f));
+    // Artwork points around `centre`, shrunk towards it while popping in.
+    auto shape = [&](const auto& src, sim::Vec2 centre) {
+        std::vector<sim::Vec2> pts;
+        pts.reserve(std::size(src));
+        const sim::Vec2 c = at(centre.x, centre.y);
+        for (const auto& q : src) pts.push_back(c + (at(q[0], q[1]) - c) * k);
+        return pts;
+    };
     {
-        const sim::Vec2 base = at(108.0f, 110.0f), tip = at(44.0f, 88.0f);
-        const sim::Vec2 d = tip - base;
-        const float half = sim::length(d) * 0.5f * k;
-        const float ang = std::atan2(d.y, d.x);
-        const sim::Vec2 c = base + d * (0.5f * k);
-        const float o = std::max(1.0f, u(3.0f));
-        const Rgb line = rgb(0x7C270F), fill = rgb(0xFF9B59);
-        const sim::Vec2 dir{std::cos(ang), std::sin(ang)};
-        out.push_back(mk(c.x + dir.x * o * 0.5f, c.y + dir.y * o * 0.5f, half + o * 1.6f, u(13.0f) + o * 1.3f, ang,
-                         line.r, line.g, line.b, 1.0f, 0.0f, kTriangle, 0.0f));
-        out.push_back(mk(c.x, c.y, half, u(13.0f), ang, fill.r, fill.g, fill.b, 1.0f, 0.0f, kTriangle, 0.0f));
+        const sim::Vec2 centre{80.8f, 102.6f};
+        const std::vector<sim::Vec2> pts = shape(kCarrot, centre);
+        Polygon(out, pts, at(centre.x, centre.y), rgb(0xFF9B59));
+        Stroke(out, pts, stroke, rgb(0x7C270F), true);
     }
-
-    // Red bucket (Bucket): upside down on the right of the top, leaning
-    // right, outlined, with a dent line across.
     {
-        const float tilt = 0.36f;
-        const sim::Vec2 up{std::sin(tilt), -std::cos(tilt)};
-        const sim::Vec2 bottom = at(154.5f, 62.0f);
-        const float hw = u(25.0f), hl = u(36.5f), o = std::max(1.0f, u(3.0f));
-        const sim::Vec2 c = bottom + up * hw;
-        const Rgb line = rgb(0x810F0D), fill = rgb(0xFF4848);
-        out.push_back(mk(c.x, c.y, hl + o * 1.2f, hw + o, tilt, line.r, line.g, line.b, 1.0f, 0.0f, kTrapezoid, 0.0f));
-        out.push_back(mk(c.x, c.y, hl, hw, tilt, fill.r, fill.g, fill.b, 1.0f, 0.15f, kTrapezoid, 0.0f));
-        const sim::Vec2 a = c + (at(128.8f, 39.7f) - c) * k, b = c + (at(147.7f, 37.6f) - c) * k,
-                        e = c + (at(166.7f, 44.6f) - c) * k;
-        polyline({a, b, e}, std::max(0.7f, u(3.0f)), line);
+        const sim::Vec2 centre{164.7f, 39.7f};
+        const std::vector<sim::Vec2> pts = shape(kBucket, centre);
+        Polygon(out, pts, at(centre.x, centre.y), rgb(0xFF4848));
+        Stroke(out, pts, stroke, rgb(0x810F0D), true);
+        Stroke(out, shape(kCrease, centre), stroke, rgb(0x810F0D), false);
     }
 }
 

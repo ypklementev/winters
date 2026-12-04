@@ -194,8 +194,10 @@ fragment float4 ps_pile(PileOut i [[stage_in]], constant Frame& f [[buffer(1)]])
 // ---------------------------------------------------------------------------
 // Solid shapes (wiper, snowman decorations):
 // a = (centre.x, centre.y, halfLength, halfWidth), b = (angle, r, g, b),
-// c = (alpha, shine, type, 0). type 0 = capsule, 1 = triangle pointing +x
-// (carrot), 2 = trapezoid narrower at the top (bucket), 3 = glow halo. AA via signed distance.
+// c = (alpha, shine, type, extra). type 0 = capsule, 1 = triangle pointing +x
+// (carrot), 2 = trapezoid narrower at the top (bucket), 3 = glow halo,
+// 4 = any triangle: base from (-hl, hw) to (hl, hw), apex (extra * hl, -hw),
+// flat, bleeding ~0.6 px so fans of them (polygons) show no seams. AA via signed distance.
 // ---------------------------------------------------------------------------
 struct ShapeInstance {
     packed_float4 a;
@@ -209,6 +211,7 @@ struct ShapeOut {
     float2 size;   // (halfLength, halfWidth)
     float4 color;
     float2 style;  // (shine, type)
+    float apex;    // type 4: apex x / halfLength
 };
 
 vertex ShapeOut vs_shape(uint vid [[vertex_id]], uint iid [[instance_id]],
@@ -216,7 +219,9 @@ vertex ShapeOut vs_shape(uint vid [[vertex_id]], uint iid [[instance_id]],
     float4 a = float4(inst[iid].a);
     float4 b = float4(inst[iid].b);
     float4 c4 = float4(inst[iid].c);
-    float2 local = cornerOf(vid) * (a.zw + f.aa);
+    float2 ext = a.zw;
+    if (c4.z > 3.5) ext.x *= max(1.0, abs(c4.w));  // the apex may lie past the base's ends
+    float2 local = cornerOf(vid) * (ext + f.aa);
     float s = sin(b.x), c = cos(b.x);
     ShapeOut o;
     o.pos = toClip(a.xy + float2(local.x * c - local.y * s, local.x * s + local.y * c), f);
@@ -224,16 +229,30 @@ vertex ShapeOut vs_shape(uint vid [[vertex_id]], uint iid [[instance_id]],
     o.size = a.zw;
     o.color = float4(b.yzw, c4.x);
     o.style = c4.yz;
+    o.apex = c4.w;
     return o;
 }
 
 float edgeDist(float2 p, float2 a, float2 n) { return dot(p - a, normalize(n)); }
+
+// Signed distance to the line through a and b, positive away from `inside`.
+float sideDist(float2 p, float2 a, float2 b, float2 inside) {
+    float2 n = normalize(float2(b.y - a.y, a.x - b.x));
+    float s = dot(p - a, n);
+    return dot(inside - a, n) > 0.0 ? -s : s;
+}
 
 fragment float4 ps_shape(ShapeOut i [[stage_in]], constant Frame& f [[buffer(1)]]) {
     float2 p = i.local;
     float hl = i.size.x, hw = i.size.y;
     float d;
     float3 col = i.color.rgb;
+    if (i.style.y > 3.5) {
+        float2 A = float2(-hl, hw), B = float2(hl, hw), C = float2(i.apex * hl, -hw);
+        d = max(p.y - hw, max(sideDist(p, B, C, A), sideDist(p, C, A, B)));
+        float cover = saturate(1.1 - d / f.aa) * i.color.a;
+        return float4(saturate(col) * cover, cover);
+    }
     if (i.style.y > 2.5) {
         // Glow (garland bulbs): a soft halo with little alpha, so it mostly
         // adds light to whatever is underneath.

@@ -1284,7 +1284,7 @@ int World::rootOf(std::size_t i) const {
 void World::stickResting(float dt) {
     // Stuck balls slowly settle into the one below, as packed snow does.
     for (Snowball& a : balls_) {
-        if (a.parent == 0 || a.held) continue;
+        if (a.parent == 0 || a.held || a.posed) continue;
         const int k = ballIndex(a.parent);
         if (k < 0) continue;
         const Snowball& b = balls_[static_cast<std::size_t>(k)];
@@ -1425,6 +1425,21 @@ void World::stepBalls(float dt) {
 void World::findSnowmenAndDress(float dt) {
     snowmen_ = findSnowmen(balls_);
     roundSnowmen_ = findRoundSnowmen(balls_);
+    for (Snowball& b : balls_) b.posed = false;
+    // Parts of a round snowman that came apart stay one pose group until
+    // they no longer overlap: pulling the sunk-in body out of the legs mustn't
+    // shove the legs through the floor.
+    for (Snowball& b : balls_) {
+        if (b.pose == 0) continue;
+        const bool overlaps = std::any_of(balls_.begin(), balls_.end(), [&](const Snowball& o) {
+            return &o != &b && o.pose == b.pose && length(o.pos - b.pos) < o.radius + b.radius;
+        });
+        if (!overlaps) b.pose = 0;
+    }
+    for (const RoundSnowman& m : roundSnowmen_) {
+        const std::uint32_t id = balls_[m.body].id;
+        balls_[m.body].pose = balls_[m.legLeft].pose = balls_[m.legRight].pose = id;
+    }
     for (const RoundSnowman& m : roundSnowmen_) {
         Snowball& body = balls_[m.body];
         Snowball& l = balls_[m.legLeft];
@@ -1438,18 +1453,34 @@ void World::findSnowmenAndDress(float dt) {
             other.offset = other.pos - carrier.pos;
             other.vel = carrier.vel;
         }
-        // Sit the body evenly between the legs (it is stuck to one of them,
-        // and would otherwise sink into that one only).
-        float y = 1e30f;
-        for (const Snowball* leg : {&l, &r}) {
-            const float d = body.radius + leg->radius * (1.0f - kMergeDepth);
-            const float dx = 0.5f * (l.pos.x + r.pos.x) - leg->pos.x;
-            y = std::min(y, leg->pos.y - std::sqrt(std::max(d * d - dx * dx, 0.0f)));
+        // Settle into his pose: the legs spread apart and the body sinks
+        // between them until the leg centres lie on its rim (as in the
+        // artwork), while the body still clears the ground. Both hang off the
+        // leg the cluster stands on.
+        const int root = rootOf(m.body);
+        Snowball* stand = root == static_cast<int>(m.legLeft)    ? &l
+                          : root == static_cast<int>(m.legRight) ? &r
+                                                                 : nullptr;
+        if (!stand) continue;  // hangs off some other ball glued to his side
+        Snowball& free = stand == &l ? r : l;
+        for (Snowball* s : {&body, &free}) {
+            if (s->parent == stand->id) continue;
+            s->parent = stand->id;
+            s->offset = s->pos - stand->pos;
         }
-        const Snowball& parent = balls_[static_cast<std::size_t>(ballIndex(body.parent))];
-        const Vec2 want = Vec2{0.5f * (l.pos.x + r.pos.x), y} - parent.pos;
-        body.offset = body.offset + (want - body.offset) * (1.0f - std::exp(-dt / kMergeTime));
-        body.pos = parent.pos + body.offset;
+        const float R = body.radius;
+        const float legR = 0.5f * (l.radius + r.radius);
+        const float cosA = std::clamp(1.05f - legR / R, 0.8f, 0.97f);  // angle of the legs from straight down
+        const float sinA = std::sqrt(1.0f - cosA * cosA);
+        const float side = stand == &l ? 1.0f : -1.0f;  // towards the other leg
+        const Vec2 wantBody{side * R * sinA, -R * cosA};
+        const Vec2 wantFree{side * 2.0f * R * sinA, stand->radius - free.radius};  // bottoms level
+        body.posed = free.posed = true;
+        const float ease = 1.0f - std::exp(-dt / kMergeTime);
+        body.offset = body.offset + (wantBody - body.offset) * ease;
+        free.offset = free.offset + (wantFree - free.offset) * ease;
+        body.pos = stand->pos + body.offset;
+        free.pos = stand->pos + free.offset;
     }
     // A fresh snowman gets dressed (the timestamp drives the renderer's pop-in).
     for (Snowball& b : balls_) {

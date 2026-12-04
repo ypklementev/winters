@@ -32,6 +32,7 @@ void resolveBallContacts(std::vector<Snowball>& balls, int iterations) {
                 Snowball& b = balls[j];
                 // Glued together (ids start at 1; 0 means "none").
                 if ((a.parent != 0 && a.parent == b.id) || (b.parent != 0 && b.parent == a.id)) continue;
+                if (a.pose != 0 && a.pose == b.pose) continue;
                 const Vec2 d = b.pos - a.pos;
                 const float minD = a.radius + b.radius;
                 const float dist2 = dot(d, d);

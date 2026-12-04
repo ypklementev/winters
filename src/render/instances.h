@@ -3,6 +3,8 @@
 // the shaders on both platforms read, so they must not change on one side only.
 #pragma once
 
+#include <cstddef>
+#include <utility>
 #include <vector>
 
 namespace sim {
@@ -23,11 +25,12 @@ struct BallInstance {
 };
 
 // a = (centre.x, centre.y, halfLength, halfWidth), b = (angle, r, g, b),
-// c = (alpha, shine, type, 0). type: 0 capsule, 1 triangle, 2 trapezoid, 3 glow.
+// c = (alpha, shine, type, extra). type: 0 capsule, 1 triangle, 2 trapezoid,
+// 3 glow, 4 any triangle (extra = apex x / halfLength).
 struct ShapeInstance {
     float cx, cy, halfLength, halfWidth;
     float angle, r, g, b;
-    float alpha, shine, type, pad;
+    float alpha, shine, type, extra;
 };
 
 // One trapezoid per height-map cell: a = (x0, x1, baseY, unused), b = (heightLeft, heightRight)
@@ -50,6 +53,9 @@ struct FrameInstances {
 
     // Refills all lists from the world (keeps their capacity between frames).
     void build(const sim::World& world);
+
+private:
+    std::vector<std::pair<float, std::size_t>> order_;  // ball draw order (sort key, index)
 };
 
 }  // namespace render
