@@ -28,6 +28,14 @@ public:
     // Topmost windows can be pushed down by other topmost ones (e.g. the taskbar).
     void reassertTopmost();
 
+    // A right click on the overlay (it only gets one while not click-through,
+    // i.e. over a snowball) is posted to `target` as `msg` with the client
+    // point in lParam (= simulation coordinates).
+    void setRightClickTarget(HWND target, UINT msg) {
+        clickTarget_ = target;
+        clickMsg_ = msg;
+    }
+
 private:
     static LRESULT CALLBACK WndProc(HWND, UINT, WPARAM, LPARAM);
 
@@ -35,4 +43,6 @@ private:
     RECT rect_{};
     bool clickThrough_ = true;
     bool visible_ = false;
+    HWND clickTarget_ = nullptr;
+    UINT clickMsg_ = 0;
 };

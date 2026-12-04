@@ -24,6 +24,7 @@
 // ---------------------------------------------------------------------------
 @interface WTOverlayView : NSView
 @property(nonatomic, strong) NSCursor* grabCursor;
+@property(nonatomic, copy) void (^onRightClick)(NSEvent* event, NSView* view);
 - (void)applyCursor;
 @end
 
@@ -70,9 +71,11 @@
 - (void)mouseUp:(NSEvent*)event {
     [self applyCursor];
 }
-// Other buttons and the wheel fall through to nothing while we hold the
-// mouse; that only happens over a snowball or in sculpt mode.
+// Right click opens the snowman menu; other buttons and the wheel fall
+// through to nothing while we hold the mouse (only over a snowball or in
+// sculpt mode).
 - (void)rightMouseDown:(NSEvent*)event {
+    if (self.onRightClick) self.onRightClick(event, self);
 }
 - (void)otherMouseDown:(NSEvent*)event {
 }
@@ -183,6 +186,14 @@
     } else {
         [_panel orderOut:nil];
     }
+}
+
+- (void (^)(NSEvent*, NSView*))onRightClick {
+    return _view.onRightClick;
+}
+
+- (void)setOnRightClick:(void (^)(NSEvent*, NSView*))handler {
+    _view.onRightClick = handler;
 }
 
 - (void)setGrabCursor:(NSCursor*)cursor {

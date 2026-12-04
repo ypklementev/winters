@@ -51,6 +51,12 @@ enum MenuId : NSInteger {
     kMenuBlinkTwinkle,
     kMenuBlinkChase,
     kMenuLoginItem = 151,
+    // General snowman style: kMenuSnowman + part * 10 + variant (variant == count: random).
+    kMenuSnowman = 200,
+    // One snowman: kMenuOwn + part * 10 + variant + 1 (0: as all the others).
+    kMenuOwn = 300,
+    kMenuOwnRandom = 350,
+    kMenuOwnReset = 351,
     kMenuHelp = 160,
     kMenuAuthor = 161,
     kMenuExit = 199,
@@ -62,6 +68,8 @@ constexpr int kPollTicksDragging = 1;
 constexpr int kPollTicksIdle = 3;
 
 NSString* const kAuthorUrl = @"https://ypklementev.ru";
+
+sim::SnowmanPart PartOf(int i) { return static_cast<sim::SnowmanPart>(i); }
 
 }  // namespace
 
@@ -92,6 +100,8 @@ NSString* const kAuthorUrl = @"https://ypklementev.ru";
     CGPoint _lastCursor;
     bool _haveCursor;
     sim::Vec2 _cursorVel;
+
+    std::uint32_t _menuSnowman;  // head id of the snowman whose menu is open
 }
 
 // ============================================================================
@@ -167,6 +177,10 @@ NSString* const kAuthorUrl = @"https://ypklementev.ru";
     for (const ScreenDesc& d : _layout.screens()) {
         WTOverlay* o = [[WTOverlay alloc] initWithScreen:d layout:_layout device:_renderer.device()];
         if (self.paused) [o setVisible:NO];
+        __weak WTController* weakSelf = self;
+        o.onRightClick = ^(NSEvent* event, NSView* view) {
+          [weakSelf showSnowmanMenu:event inView:view];
+        };
         [_overlays addObject:o];
     }
 
@@ -349,6 +363,7 @@ NSString* const kAuthorUrl = @"https://ypklementev.ru";
     _settings = sim::sanitize(_settings);
     _world.setConfig(sim::toSnowConfig(_settings));
     _world.setGarlandConfig(sim::toGarlandConfig(_settings));
+    _world.setSnowmanStyle(_settings.snowman);
 }
 
 // ============================================================================
@@ -562,6 +577,32 @@ NSString* const kAuthorUrl = @"https://ypklementev.ru";
     lightsItem.submenu = lights;
     [menu addItem:lightsItem];
 
+    NSMenu* snowmen = [NSMenu new];
+    snowmen.autoenablesItems = NO;
+    for (int p = 0; p < sim::kSnowmanParts; ++p) {
+        NSMenu* sub = [NSMenu new];
+        sub.autoenablesItems = NO;
+        const int n = sim::variantCount(PartOf(p));
+        for (int v = 0; v <= n; ++v) {
+            if (v == n) [sub addItem:NSMenuItem.separatorItem];
+            [sub addItem:[self radio:@(sim::variantName(PartOf(p), v))
+                                 tag:kMenuSnowman + p * 10 + v
+                                  on:_settings.snowman.part[static_cast<std::size_t>(p)] == v]];
+        }
+        NSMenuItem* partItem = [[NSMenuItem alloc] initWithTitle:@(sim::partName(PartOf(p))) action:nil keyEquivalent:@""];
+        partItem.submenu = sub;
+        [snowmen addItem:partItem];
+    }
+    [snowmen addItem:NSMenuItem.separatorItem];
+    NSMenuItem* hint = [[NSMenuItem alloc] initWithTitle:@"Правый клик по снеговику — одеть только его"
+                                                  action:nil
+                                           keyEquivalent:@""];
+    hint.enabled = NO;
+    [snowmen addItem:hint];
+    NSMenuItem* snowmenItem = [[NSMenuItem alloc] initWithTitle:@"Снеговики" action:nil keyEquivalent:@""];
+    snowmenItem.submenu = snowmen;
+    [menu addItem:snowmenItem];
+
     [menu addItem:[self radio:@"Дворник" tag:kMenuWiper on:_settings.wiper]];
     [menu addItem:[self item:@"Лопата: убрать весь снег" tag:kMenuShovel]];
     [menu addItem:NSMenuItem.separatorItem];
@@ -672,6 +713,11 @@ NSString* const kAuthorUrl = @"https://ypklementev.ru";
             [NSApp terminate:nil];
             return;
         default:
+            if (cmd >= kMenuSnowman && cmd < kMenuSnowman + sim::kSnowmanParts * 10) {
+                const int p = static_cast<int>(cmd - kMenuSnowman) / 10;
+                _settings.snowman.part[static_cast<std::size_t>(p)] = static_cast<int>(cmd - kMenuSnowman) % 10;
+                break;
+            }
             settingsChanged = false;
             break;
     }
@@ -679,6 +725,70 @@ NSString* const kAuthorUrl = @"https://ypklementev.ru";
         [self applySettings];
         SaveSettings(_settings);
     }
+}
+
+// ============================================================================
+// One snowman's menu (right click; nothing here is saved)
+// ============================================================================
+
+- (void)showSnowmanMenu:(NSEvent*)event inView:(NSView*)view {
+    if (self.paused) return;
+    const sim::Vec2 at = _layout.toSim(ScreenLayout::cocoaToGlobal(NSEvent.mouseLocation));
+    const std::uint32_t head = _world.snowmanAt(at);
+    sim::SnowmanOverride own;
+    if (head == 0 || !_world.snowmanOverride(head, &own)) return;
+    _menuSnowman = head;
+
+    NSMenu* menu = [NSMenu new];
+    menu.autoenablesItems = NO;
+    NSMenuItem* header = [[NSMenuItem alloc] initWithTitle:@"Этот снеговик" action:nil keyEquivalent:@""];
+    header.enabled = NO;
+    [menu addItem:header];
+    [menu addItem:NSMenuItem.separatorItem];
+    for (int p = 0; p < sim::kSnowmanParts; ++p) {
+        NSMenu* sub = [NSMenu new];
+        sub.autoenablesItems = NO;
+        const int n = sim::variantCount(PartOf(p));
+        [sub addItem:[self ownItem:@"Как у всех" tag:kMenuOwn + p * 10 on:own[PartOf(p)] < 0]];
+        [sub addItem:NSMenuItem.separatorItem];
+        for (int v = 0; v < n; ++v) {
+            [sub addItem:[self ownItem:@(sim::variantName(PartOf(p), v))
+                                   tag:kMenuOwn + p * 10 + v + 1
+                                    on:own[PartOf(p)] == v]];
+        }
+        NSMenuItem* partItem = [[NSMenuItem alloc] initWithTitle:@(sim::partName(PartOf(p))) action:nil keyEquivalent:@""];
+        partItem.submenu = sub;
+        [menu addItem:partItem];
+    }
+    [menu addItem:NSMenuItem.separatorItem];
+    [menu addItem:[self ownItem:@"Случайный наряд" tag:kMenuOwnRandom on:false]];
+    NSMenuItem* reset = [self ownItem:@"Одеть как всех" tag:kMenuOwnReset on:false];
+    reset.enabled = !own.empty();
+    [menu addItem:reset];
+    [NSMenu popUpContextMenu:menu withEvent:event forView:view];
+}
+
+- (NSMenuItem*)ownItem:(NSString*)title tag:(NSInteger)tag on:(bool)on {
+    NSMenuItem* it = [[NSMenuItem alloc] initWithTitle:title action:@selector(onSnowmanMenu:) keyEquivalent:@""];
+    it.target = self;
+    it.tag = tag;
+    it.state = on ? NSControlStateValueOn : NSControlStateValueOff;
+    return it;
+}
+
+- (void)onSnowmanMenu:(NSMenuItem*)sender {
+    // The snowman may have been knocked apart while the menu was open: then
+    // these do nothing.
+    const NSInteger cmd = sender.tag;
+    if (cmd == kMenuOwnRandom) {
+        _world.randomizeSnowman(_menuSnowman);
+    } else if (cmd == kMenuOwnReset) {
+        _world.setSnowmanOverride(_menuSnowman, {});
+    } else if (cmd >= kMenuOwn && cmd < kMenuOwn + sim::kSnowmanParts * 10) {
+        const int p = static_cast<int>(cmd - kMenuOwn) / 10;
+        _world.setSnowmanPart(_menuSnowman, PartOf(p), static_cast<int>(cmd - kMenuOwn) % 10 - 1);
+    }
+    _framePending = true;
 }
 
 - (void)showHelp {
@@ -692,8 +802,10 @@ NSString* const kAuthorUrl = @"https://ypklementev.ru";
         @"в шарик, который катится перед курсором и растёт. Можно и нажать на сугроб с Control + Option "
         @"и катить снежок мышкой.\n\n"
         @"• Снеговик — наведите курсор на шарик (появится рука), возьмите и поставьте на другой или вплотную рядом: "
-        @"шары слипаются, лепить можно сколько угодно шаров. Три шара от большого к маленькому — и снеговик получит "
-        @"ведро, морковку и глаза. За нижний шар можно унести весь снеговик.\n\n"
+        @"шары слипаются, лепить можно сколько угодно шаров. Три шара от большого к маленькому — и снеговик "
+        @"получит шапку, нос и глаза. За нижний шар можно унести весь снеговик.\n\n"
+        @"• «Снеговики» в меню — во что одевать снеговиков: головной убор, нос, лицо, костюм (или случайно). "
+        @"Правый клик по снеговику — одеть только его.\n\n"
         @"• Шар, брошенный или упавший с высоты, разбивается.\n\n"
         @"• «Снегопад → Без ограничений» — сугробы растут хоть до верха экрана. «EZ-режим» — снег лежит только на окнах.\n\n"
         @"• «Гирлянды» в меню развешивают огоньки по верхним краям окон.\n\n"

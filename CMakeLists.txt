@@ -34,6 +34,7 @@ add_library(winters_sim STATIC
     src/sim/heightmap.cpp
     src/sim/surfaces.cpp
     src/sim/snowballs.cpp
+    src/sim/snowman_look.cpp
     src/sim/wind.cpp
     src/sim/wiper.cpp
     src/sim/world.cpp
@@ -183,6 +184,7 @@ if(WINTERS_BUILD_TESTS)
         tests/test_wiper_plow.cpp
         tests/test_instances.cpp
         tests/test_garlands.cpp
+        tests/test_snowman_looks.cpp
     )
     target_link_libraries(sim_tests PRIVATE winters_render)
     target_include_directories(sim_tests PRIVATE tests)

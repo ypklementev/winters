@@ -3,8 +3,10 @@
 // over a painted "desktop" to a PNG. Checks the Metal shader port visually
 // without running the overlay.
 //
-//   winters_preview [out.png] [seconds] [unitsPerPixel]
+//   winters_preview [out.png] [seconds] [unitsPerPixel] [snowmen]
 //   unitsPerPixel: 1 = Retina (default), 2 = a 1x display next to a Retina one.
+//   snowmen: a row of snowmen on the dark window wearing every variant of
+//   every part (instead of the rolled snowball).
 #import <CoreGraphics/CoreGraphics.h>
 #import <Foundation/Foundation.h>
 #import <ImageIO/ImageIO.h>
@@ -47,11 +49,29 @@ void FillRect(std::vector<std::uint32_t>& px, int w, int h, sim::RectF r, float 
 
 }  // namespace
 
+namespace sim {
+void OverrideLookAt(World& world, std::uint32_t headId, int n) {
+    // The snowman exists only after the next step; set the look then.
+    struct Pending {
+        std::uint32_t id;
+        int n;
+    };
+    static std::vector<Pending> pending;
+    if (headId) pending.push_back({headId, n});
+    for (auto it = pending.begin(); it != pending.end();) {
+        SnowmanOverride own;
+        for (int p = 0; p < kSnowmanParts; ++p) own.part[p] = std::int8_t(it->n % variantCount(SnowmanPart(p)));
+        it = world.setSnowmanOverride(it->id, own) ? pending.erase(it) : it + 1;
+    }
+}
+}  // namespace sim
+
 int main(int argc, const char** argv) {
     @autoreleasepool {
         const std::string out = argc > 1 ? argv[1] : "winters_preview.png";
         const float seconds = argc > 2 ? std::atof(argv[2]) : 60.0f;
         const float upp = argc > 3 ? std::atof(argv[3]) : 1.0f;
+        const bool snowmen = argc > 4 && std::string(argv[4]) == "snowmen";
 
         sim::World world(7);
         sim::UserSettings us;
@@ -89,7 +109,14 @@ int main(int argc, const char** argv) {
         for (int i = 0; i < steps; ++i) {
             // Last two seconds: roll a snowball along the dark window's pile.
             const float t = float(steps - i) * sim::kFixedDt;
-            if (t < 2.0f) {
+            if (snowmen && i == steps - int(2.0f / sim::kFixedDt)) {
+                // Variant i of every part on snowman i (wrapping for parts with fewer).
+                for (int n = 0; n < 5; ++n) {
+                    const float x = (250 + n * 105) * kScale;
+                    sim::OverrideLookAt(world, world.spawnSnowman({x, 158 * kScale}, 24 * kScale), n);
+                }
+            }
+            if (!snowmen && t < 2.0f) {
                 sim::PointerInput p;
                 p.valid = true;
                 p.sculpt = true;
@@ -98,6 +125,7 @@ int main(int argc, const char** argv) {
                 world.setPointer(p);
             }
             world.step(sim::kFixedDt);
+            if (snowmen) sim::OverrideLookAt(world, 0, 0);
         }
         std::printf("flakes %zu, piles %.0f px^2, balls %zu\n", world.flakes().size(), world.lyingArea(),
                     world.snowballs().size());
