@@ -25,6 +25,7 @@ namespace {
 
 constexpr wchar_t kControlClass[] = L"WinTers.Control";
 constexpr UINT WM_APP_TRAY = WM_APP + 1;
+constexpr UINT WM_APP_SNOWMAN = WM_APP + 2;  // right click on the overlay, lParam = point
 constexpr int kHotkeyPause = 1;
 
 enum TimerId : UINT_PTR {
@@ -59,10 +60,33 @@ enum MenuId : UINT {
     kMenuBlinkTwinkle,
     kMenuBlinkChase,
     kMenuAutostart = 151,
+    // General snowman style: kMenuSnowman + part * 10 + variant (variant == count: random).
+    kMenuSnowman = 200,
+    kMenuSnowmanHint = 249,
+    // One snowman: kMenuOwn + part * 10 + variant + 1 (0: as all the others).
+    kMenuOwn = 300,
+    kMenuOwnRandom = 350,
+    kMenuOwnReset = 351,
     kMenuHelp = 160,
     kMenuAuthor = 161,
     kMenuExit = 199,
 };
+
+std::wstring Widen(const char* utf8) {
+    const int n = MultiByteToWideChar(CP_UTF8, 0, utf8, -1, nullptr, 0);
+    if (n <= 1) return {};
+    std::wstring w(static_cast<std::size_t>(n - 1), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, utf8, -1, w.data(), n);
+    return w;
+}
+
+// A menu item with a radio bullet when `on`.
+void AppendRadio(HMENU menu, UINT id, const std::wstring& text, bool on) {
+    AppendMenuW(menu, MF_STRING, id, text.c_str());
+    if (on) CheckMenuRadioItem(menu, id, id, id, MF_BYCOMMAND);
+}
+
+sim::SnowmanPart PartOf(int i) { return static_cast<sim::SnowmanPart>(i); }
 
 sim::RectF ToLocal(const RECT& r, const RECT& origin) {
     return {static_cast<float>(r.left - origin.left), static_cast<float>(r.top - origin.top),
@@ -110,6 +134,7 @@ HRESULT App::rebuildDisplays() {
         return err ? HRESULT_FROM_WIN32(err) : E_FAIL;
     }
     if (paused()) overlay_.setVisible(false);
+    overlay_.setRightClickTarget(control_, WM_APP_SNOWMAN);
 
     // Simulation space = overlay client space (virtual screen shifted to 0,0).
     std::vector<sim::Monitor> monitors;
@@ -144,6 +169,7 @@ void App::applySettings() {
     settings_ = sim::sanitize(settings_);
     world_.setConfig(sim::toSnowConfig(settings_));
     world_.setGarlandConfig(sim::toGarlandConfig(settings_));
+    world_.setSnowmanStyle(settings_.snowman);
 }
 
 // ============================================================================
@@ -315,8 +341,10 @@ void App::showHelp() {
                 L"в шарик, который катится перед курсором и растёт. Можно и нажать на сугроб с Ctrl + Alt "
                 L"и катить снежок мышкой.\n\n"
                 L"• Снеговик — наведите курсор на шарик (появится рука), возьмите и поставьте на другой или вплотную рядом: "
-                L"шары слипаются, лепить можно сколько угодно шаров. Три шара от большого к маленькому — и снеговик получит ведро, морковку и глаза. "
+                L"шары слипаются, лепить можно сколько угодно шаров. Три шара от большого к маленькому — и снеговик получит шапку, нос и глаза. "
                 L"За нижний шар можно унести весь снеговик.\n\n"
+                L"• «Снеговики» в меню — во что одевать снеговиков: головной убор, нос, лицо, костюм (или случайно). "
+                L"Правый клик по снеговику — одеть только его.\n\n"
                 L"• Шар, брошенный или упавший с высоты, разбивается.\n\n"
                 L"• «Снегопад → Без ограничений» — сугробы растут хоть до верха экрана. «EZ-режим» — снег лежит только на окнах.\n\n"
                 L"• «Гирлянды» в меню развешивают огоньки по верхним краям окон.\n\n"
@@ -334,6 +362,7 @@ void App::showTrayMenu(POINT at) {
     HMENU snow = CreatePopupMenu();
     HMENU wind = CreatePopupMenu();
     HMENU lights = CreatePopupMenu();
+    HMENU snowmen = CreatePopupMenu();
 
     std::wstring title = L"WinTers";
     if (pauseReasons_ & kPauseBattery) title += L" — пауза (энергосбережение)";
@@ -385,6 +414,21 @@ void App::showTrayMenu(POINT at) {
     CheckMenuRadioItem(lights, kMenuBlinkSteady, kMenuBlinkChase,
                        kMenuBlinkSteady + static_cast<UINT>(settings_.garlandBlink), MF_BYCOMMAND);
     AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(lights), L"Гирлянды");
+
+    for (int p = 0; p < sim::kSnowmanParts; ++p) {
+        HMENU sub = CreatePopupMenu();
+        const int n = sim::variantCount(PartOf(p));
+        const UINT base = kMenuSnowman + static_cast<UINT>(p) * 10;
+        for (int v = 0; v <= n; ++v) {
+            if (v == n) AppendMenuW(sub, MF_SEPARATOR, 0, nullptr);
+            AppendRadio(sub, base + static_cast<UINT>(v), Widen(sim::variantName(PartOf(p), v)),
+                        settings_.snowman.part[static_cast<std::size_t>(p)] == v);
+        }
+        AppendMenuW(snowmen, MF_POPUP, reinterpret_cast<UINT_PTR>(sub), Widen(sim::partName(PartOf(p))).c_str());
+    }
+    AppendMenuW(snowmen, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(snowmen, MF_STRING | MF_GRAYED, kMenuSnowmanHint, L"Правый клик по снеговику — одеть только его");
+    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(snowmen), L"Снеговики");
 
     AppendMenuW(menu, MF_STRING | (settings_.wiper ? MF_CHECKED : 0u), kMenuWiper, L"Дворник");
     AppendMenuW(menu, MF_STRING, kMenuShovel, L"Лопата: убрать весь снег");
@@ -496,6 +540,12 @@ void App::showTrayMenu(POINT at) {
             DestroyWindow(control_);
             return;
         default:
+            if (cmd >= kMenuSnowman && cmd < kMenuSnowman + sim::kSnowmanParts * 10) {
+                const int p = static_cast<int>(cmd - kMenuSnowman) / 10;
+                const int v = static_cast<int>(cmd - kMenuSnowman) % 10;
+                settings_.snowman.part[static_cast<std::size_t>(p)] = v;
+                break;
+            }
             settingsChanged = false;
             break;
     }
@@ -503,6 +553,51 @@ void App::showTrayMenu(POINT at) {
         applySettings();
         SaveSettings(settings_);
     }
+}
+
+void App::showSnowmanMenu(sim::Vec2 at) {
+    const std::uint32_t head = world_.snowmanAt(at);
+    sim::SnowmanOverride own;
+    if (head == 0 || !world_.snowmanOverride(head, &own)) return;
+
+    HMENU menu = CreatePopupMenu();
+    AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, L"Этот снеговик");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    for (int p = 0; p < sim::kSnowmanParts; ++p) {
+        HMENU sub = CreatePopupMenu();
+        const int n = sim::variantCount(PartOf(p));
+        const UINT base = kMenuOwn + static_cast<UINT>(p) * 10;
+        AppendRadio(sub, base, L"Как у всех", own[PartOf(p)] < 0);
+        AppendMenuW(sub, MF_SEPARATOR, 0, nullptr);
+        for (int v = 0; v < n; ++v) {
+            AppendRadio(sub, base + static_cast<UINT>(v) + 1, Widen(sim::variantName(PartOf(p), v)),
+                        own[PartOf(p)] == v);
+        }
+        AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(sub), Widen(sim::partName(PartOf(p))).c_str());
+    }
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, kMenuOwnRandom, L"Случайный наряд");
+    AppendMenuW(menu, MF_STRING | (own.empty() ? MF_GRAYED : 0u), kMenuOwnReset, L"Одеть как всех");
+
+    POINT pt;
+    GetCursorPos(&pt);
+    SetForegroundWindow(control_);
+    const UINT cmd = TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, pt.x, pt.y, control_,
+                                      nullptr);
+    PostMessageW(control_, WM_NULL, 0, 0);
+    DestroyMenu(menu);
+
+    // The snowman may have been knocked apart while the menu was open: then
+    // these do nothing.
+    if (cmd == kMenuOwnRandom) {
+        world_.randomizeSnowman(head);
+    } else if (cmd == kMenuOwnReset) {
+        world_.setSnowmanOverride(head, {});
+    } else if (cmd >= kMenuOwn && cmd < kMenuOwn + sim::kSnowmanParts * 10) {
+        const int p = static_cast<int>(cmd - kMenuOwn) / 10;
+        world_.setSnowmanPart(head, PartOf(p), static_cast<int>(cmd - kMenuOwn) % 10 - 1);
+    }
+    framePending_ = true;
 }
 
 // ============================================================================
@@ -536,6 +631,10 @@ LRESULT App::handleControl(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 default:
                     break;
             }
+            return 0;
+
+        case WM_APP_SNOWMAN:
+            if (!paused()) showSnowmanMenu({static_cast<float>(GET_X_LPARAM(lp)), static_cast<float>(GET_Y_LPARAM(lp))});
             return 0;
 
         case WM_HOTKEY:

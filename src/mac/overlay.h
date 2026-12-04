@@ -27,5 +27,7 @@
 - (void)setVisible:(BOOL)visible;
 // Cursor shown while the overlay takes mouse input (nil = arrow).
 - (void)setGrabCursor:(NSCursor*)cursor;
+// Right click (only arrives while not click-through, i.e. over a snowball).
+@property(nonatomic, copy) void (^onRightClick)(NSEvent* event, NSView* view);
 
 @end

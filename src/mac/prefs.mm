@@ -27,6 +27,10 @@ sim::UserSettings LoadSettings() {
     s.garland = static_cast<sim::GarlandColors>(ReadInt(d, @"Garland", static_cast<int>(s.garland)));
     s.garlandBlink = static_cast<sim::GarlandBlink>(ReadInt(d, @"GarlandBlink", static_cast<int>(s.garlandBlink)));
     s.pauseFullscreen = ReadInt(d, @"PauseFullscreen", 0) != 0;
+    s.snowman[sim::SnowmanPart::Hat] = ReadInt(d, @"SnowmanHat", 0);
+    s.snowman[sim::SnowmanPart::Nose] = ReadInt(d, @"SnowmanNose", 0);
+    s.snowman[sim::SnowmanPart::Face] = ReadInt(d, @"SnowmanFace", 0);
+    s.snowman[sim::SnowmanPart::Outfit] = ReadInt(d, @"SnowmanOutfit", 0);
     return sim::sanitize(s);
 }
 
@@ -44,6 +48,10 @@ void SaveSettings(const sim::UserSettings& s) {
     [d setInteger:static_cast<int>(s.garland) forKey:@"Garland"];
     [d setInteger:static_cast<int>(s.garlandBlink) forKey:@"GarlandBlink"];
     [d setInteger:s.pauseFullscreen ? 1 : 0 forKey:@"PauseFullscreen"];
+    [d setInteger:s.snowman[sim::SnowmanPart::Hat] forKey:@"SnowmanHat"];
+    [d setInteger:s.snowman[sim::SnowmanPart::Nose] forKey:@"SnowmanNose"];
+    [d setInteger:s.snowman[sim::SnowmanPart::Face] forKey:@"SnowmanFace"];
+    [d setInteger:s.snowman[sim::SnowmanPart::Outfit] forKey:@"SnowmanOutfit"];
 }
 
 LoginItemState GetLoginItemState() {

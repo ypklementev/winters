@@ -53,6 +53,8 @@ private:
     // Puts the wiper at its saved place (or the default) and applies on/off.
     void placeWiper();
     void showTrayMenu(POINT at);
+    // Right click on a snowman: dress just this one (not saved).
+    void showSnowmanMenu(sim::Vec2 at);
     void showHelp();
 
     HINSTANCE instance_ = nullptr;

@@ -69,6 +69,10 @@ sim::UserSettings LoadSettings() {
     s.garland = static_cast<sim::GarlandColors>(read(L"Garland", static_cast<int>(s.garland)));
     s.garlandBlink = static_cast<sim::GarlandBlink>(read(L"GarlandBlink", static_cast<int>(s.garlandBlink)));
     s.pauseFullscreen = read(L"PauseFullscreen", 0) != 0;
+    s.snowman[sim::SnowmanPart::Hat] = read(L"SnowmanHat", 0);
+    s.snowman[sim::SnowmanPart::Nose] = read(L"SnowmanNose", 0);
+    s.snowman[sim::SnowmanPart::Face] = read(L"SnowmanFace", 0);
+    s.snowman[sim::SnowmanPart::Outfit] = read(L"SnowmanOutfit", 0);
     s = sim::sanitize(s);
     if (migrate) SaveSettings(s);
     return s;
@@ -89,4 +93,8 @@ void SaveSettings(const sim::UserSettings& s) {
     WriteInt(path, L"Garland", static_cast<int>(s.garland));
     WriteInt(path, L"GarlandBlink", static_cast<int>(s.garlandBlink));
     WriteInt(path, L"PauseFullscreen", s.pauseFullscreen ? 1 : 0);
+    WriteInt(path, L"SnowmanHat", s.snowman[sim::SnowmanPart::Hat]);
+    WriteInt(path, L"SnowmanNose", s.snowman[sim::SnowmanPart::Nose]);
+    WriteInt(path, L"SnowmanFace", s.snowman[sim::SnowmanPart::Face]);
+    WriteInt(path, L"SnowmanOutfit", s.snowman[sim::SnowmanPart::Outfit]);
 }

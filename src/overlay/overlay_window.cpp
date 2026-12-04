@@ -83,6 +83,11 @@ LRESULT CALLBACK OverlayWindow::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
             return HTCLIENT;
         case WM_MOUSEACTIVATE:
             return MA_NOACTIVATE;
+        case WM_RBUTTONDOWN:
+            return 0;
+        case WM_RBUTTONUP:
+            if (self && self->clickTarget_) PostMessageW(self->clickTarget_, self->clickMsg_, 0, lp);
+            return 0;
         case WM_SETCURSOR:
             // Only reachable in sculpt mode (otherwise the window is click-through).
             SetCursor(LoadCursorW(nullptr, IDC_HAND));

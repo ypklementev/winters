@@ -777,10 +777,111 @@ HitKind World::hitTest(Vec2 p) const {
     for (const Snowball& b : balls_) {
         if (length(b.pos - p) < b.radius + 4.0f * b.scale) return HitKind::Snowball;
     }
+    // A snowman's hat counts too (grabbing it takes the head).
+    if (snowmanAt(p) != 0) return HitKind::Snowball;
     if (wiper_.enabled() && length(wiper_.pivot() - p) < wiper_.pivotRadius() + 4.0f * wiper_.scale()) {
         return HitKind::WiperPivot;
     }
     return HitKind::None;
+}
+
+// ============================================================================
+// Snowmen
+// ============================================================================
+
+std::uint32_t World::snowmanAt(Vec2 p) const {
+    for (const Snowman& m : snowmen_) {
+        const Snowball& h = balls_[m.head];
+        for (std::size_t i : {m.head, m.middle, m.base}) {
+            const Snowball& b = balls_[i];
+            if (length(b.pos - p) < b.radius + 4.0f * b.scale) return h.id;
+        }
+        // The hat (the tallest one reaches ~1.9 head radii above the centre).
+        if (std::abs(p.x - h.pos.x) < h.radius && p.y < h.pos.y && p.y > h.pos.y - h.radius * 1.9f) return h.id;
+    }
+    return 0;
+}
+
+Snowball* World::snowmanHead(std::uint32_t headId) {
+    for (const Snowman& m : snowmen_) {
+        if (balls_[m.head].id == headId) return &balls_[m.head];
+    }
+    return nullptr;
+}
+
+bool World::snowmanOverride(std::uint32_t headId, SnowmanOverride* out) const {
+    for (const Snowman& m : snowmen_) {
+        if (balls_[m.head].id != headId) continue;
+        if (out) *out = balls_[m.head].look;
+        return true;
+    }
+    return false;
+}
+
+bool World::setSnowmanOverride(std::uint32_t headId, const SnowmanOverride& own) {
+    Snowball* h = snowmanHead(headId);
+    if (!h) return false;
+    h->look = own;
+    for (int i = 0; i < kSnowmanParts; ++i) {
+        const int n = variantCount(static_cast<SnowmanPart>(i));
+        if (h->look.part[i] < -1 || h->look.part[i] >= n) h->look.part[i] = -1;
+    }
+    return true;
+}
+
+bool World::setSnowmanPart(std::uint32_t headId, SnowmanPart part, int v) {
+    SnowmanOverride own;
+    if (!snowmanOverride(headId, &own)) return false;
+    own.part[static_cast<int>(part)] = static_cast<std::int8_t>(v);
+    return setSnowmanOverride(headId, own);
+}
+
+bool World::randomizeSnowman(std::uint32_t headId) {
+    SnowmanOverride own;
+    if (!snowmanOverride(headId, &own)) return false;
+    const SnowmanLook before = lookOf(*std::find_if(snowmen_.begin(), snowmen_.end(), [&](const Snowman& m) {
+        return balls_[m.head].id == headId;
+    }));
+    const int was[kSnowmanParts] = {static_cast<int>(before.hat), static_cast<int>(before.nose),
+                                    static_cast<int>(before.face), static_cast<int>(before.outfit)};
+    // A fresh look: at least one part always changes.
+    for (int tries = 0; tries < 8; ++tries) {
+        bool changed = false;
+        for (int i = 0; i < kSnowmanParts; ++i) {
+            const int n = variantCount(static_cast<SnowmanPart>(i));
+            own.part[i] = static_cast<std::int8_t>(std::min(static_cast<int>(rng_.uniform() * n), n - 1));
+            changed = changed || own.part[i] != was[i];
+        }
+        if (changed) break;
+    }
+    return setSnowmanOverride(headId, own);
+}
+
+SnowmanLook World::lookOf(const Snowman& m) const {
+    const Snowball& h = balls_[m.head];
+    return resolveLook(snowmanStyle_, h.look, h.id);
+}
+
+std::uint32_t World::spawnSnowman(Vec2 base, float baseRadius) {
+    const float scale = scaleAt(base);
+    const float radii[] = {baseRadius, baseRadius * 0.74f, baseRadius * 0.54f};
+    std::uint32_t below = 0;
+    Vec2 at{base.x, base.y};
+    float belowRadius = 0.0f;
+    for (float r : radii) {
+        Snowball b;
+        b.scale = scale;
+        b.radius = r;
+        at.y -= belowRadius == 0.0f ? r : belowRadius + r;
+        b.pos = b.prevPos = at;
+        if (below != 0) {
+            b.parent = below;
+            b.offset = {0.0f, -(belowRadius + r)};
+        }
+        below = addBall(b).id;
+        belowRadius = r;
+    }
+    return below;
 }
 
 void World::updateGrab() {

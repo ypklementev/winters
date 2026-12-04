@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <initializer_list>
 
 #include "sim/world.h"
 
@@ -113,57 +114,264 @@ void BuildGarlands(const sim::World& world, std::vector<Shape>& out) {
     out.insert(out.end(), glows.begin(), glows.end());
 }
 
+
+constexpr Rgb kCoal{0.08f, 0.08f, 0.09f};
+constexpr float kPiF = 3.14159265f;
+
+sim::Vec2 Dir(float angle) { return {std::cos(angle), std::sin(angle)}; }
+
+// Decorations pop in when the third ball settles; the look decides the hat,
+// nose, face and costume (twig arms are always there).
+void BuildSnowman(const sim::World& world, const sim::Snowman& m, std::vector<Shape>& out) {
+    const sim::Snowball& head = world.snowballs()[m.head];
+    const sim::Snowball& mid = world.snowballs()[m.middle];
+    const float age = static_cast<float>(world.time() - head.decoratedAt);
+    float k = std::clamp(age / 0.5f, 0.0f, 1.0f);
+    k = k * k * (3.0f - 2.0f * k);
+    if (k <= 0.0f) return;
+    const sim::SnowmanLook look = world.lookOf(m);
+    const float rh = head.radius, rm = mid.radius;
+    const sim::Vec2 H = head.pos, M = mid.pos;
+    auto disc = [&](sim::Vec2 c, Rgb col, float rad, float shine = 0.25f, float alpha = 1.0f) {
+        out.push_back(mk(c.x, c.y, rad, rad, 0.0f, col.r, col.g, col.b, alpha, shine, kCapsule, 0.0f));
+    };
+    // Capsule centred at c along `angle`; halfLength includes the round ends.
+    auto bar = [&](sim::Vec2 c, float halfLength, float halfWidth, float angle, Rgb col, float shine) {
+        out.push_back(mk(c.x, c.y, std::max(halfLength, halfWidth), halfWidth, angle, col.r, col.g, col.b, 1.0f,
+                         shine, kCapsule, 0.0f));
+    };
+    // A line of coal or ink through the points.
+    auto stroke = [&](std::initializer_list<sim::Vec2> pts, float halfWidth, Rgb col) {
+        const sim::Vec2* prev = nullptr;
+        for (const sim::Vec2& p : pts) {
+            if (prev) Capsule(out, *prev, p, halfWidth, col, 0.1f, 1.0f);
+            prev = &p;
+        }
+    };
+    auto onHead = [&](float x, float y) { return sim::Vec2{H.x + rh * x, H.y + rh * y}; };
+
+    // --- arms and costume (on the middle ball) ---------------------------------
+    sim::Vec2 hands[2];
+    for (int i = 0; i < 2; ++i) {
+        const float side = i == 0 ? -1.0f : 1.0f;
+        const sim::Vec2 from{M.x + side * rm * 0.75f, M.y - rm * 0.15f};
+        const float len = rm * 0.9f * k;
+        const float ang = side > 0.0f ? -0.45f : kPiF + 0.45f;
+        hands[i] = from + Dir(ang) * len;
+        out.push_back(mk(from.x + std::cos(ang) * len * 0.5f, from.y + std::sin(ang) * len * 0.5f, len * 0.5f,
+                         std::max(1.2f, rm * 0.045f), ang, 0.36f, 0.23f, 0.12f, 1.0f, 0.1f, kCapsule, 0.0f));
+    }
+    auto buttons = [&](std::initializer_list<float> at) {
+        for (float f : at) disc({M.x, M.y + rm * f}, kCoal, rm * 0.09f * k);
+    };
+    switch (look.outfit) {
+        case sim::Outfit::Buttons:
+            buttons({-0.45f, 0.0f, 0.45f});
+            break;
+        case sim::Outfit::Scarf: {
+            buttons({0.05f, 0.45f});
+            constexpr Rgb kWool{0.82f, 0.13f, 0.16f};
+            constexpr Rgb kStripe{0.97f, 0.95f, 0.9f};
+            const float w = rh * 0.16f * k;
+            // The loose end hangs down the left side (the nose points right).
+            const sim::Vec2 t0 = onHead(-0.38f, 0.95f);
+            const sim::Vec2 t1{t0.x - rh * 0.16f, t0.y + rm * 0.75f * k};
+            Capsule(out, t0, t1, w, kWool, 0.12f, 1.0f);
+            const sim::Vec2 td = t1 - t0;
+            const float ta = std::atan2(td.y, td.x) + kPiF * 0.5f;
+            for (float f : {0.45f, 0.7f}) bar(t0 + td * f, w * 0.95f, std::max(0.8f, rh * 0.035f), ta, kStripe, 0.0f);
+            bar(onHead(0.0f, 0.9f), rh * 0.78f * k, w, 0.06f, kWool, 0.15f);
+            break;
+        }
+        case sim::Outfit::BowTie: {
+            buttons({-0.3f, 0.12f, 0.52f});
+            constexpr Rgb kSilk{0.72f, 0.07f, 0.12f};
+            const sim::Vec2 c{H.x, H.y + rh + rm * 0.12f};
+            const float hl = rm * 0.17f * k, hw = rm * 0.15f * k;
+            // Two triangles pointing at the knot.
+            out.push_back(mk(c.x - hl, c.y, hl, hw, 0.0f, kSilk.r, kSilk.g, kSilk.b, 1.0f, 0.0f, kTriangle, 0.0f));
+            out.push_back(mk(c.x + hl, c.y, hl, hw, kPiF, kSilk.r, kSilk.g, kSilk.b, 1.0f, 0.0f, kTriangle, 0.0f));
+            disc(c, {0.6f, 0.05f, 0.09f}, rm * 0.065f * k, 0.3f);
+            break;
+        }
+        case sim::Outfit::Mittens: {
+            buttons({-0.45f, 0.0f, 0.45f});
+            constexpr Rgb kKnit{0.2f, 0.42f, 0.85f};
+            for (int i = 0; i < 2; ++i) {
+                const float side = i == 0 ? -1.0f : 1.0f;
+                const float r = std::max(2.0f, rm * 0.13f * k);
+                disc(hands[i], kKnit, r, 0.2f);
+                disc(hands[i] + sim::Vec2{-side * r * 0.75f, -r * 0.7f}, kKnit, r * 0.48f, 0.2f);  // thumb
+                bar(hands[i] - Dir(i == 0 ? kPiF + 0.45f : -0.45f) * r, r * 0.75f, r * 0.32f,
+                    (i == 0 ? kPiF + 0.45f : -0.45f) + kPiF * 0.5f, {0.95f, 0.95f, 0.97f}, 0.1f);  // cuff
+            }
+            break;
+        }
+        case sim::Outfit::Count:
+            break;
+    }
+
+    // --- face ----------------------------------------------------------------
+    const float eyeY = -0.18f;
+    auto eyes = [&](float rad) {
+        for (float side : {-1.0f, 1.0f}) disc(onHead(side * 0.32f, eyeY), {0.06f, 0.06f, 0.07f}, rh * rad * k);
+    };
+    auto smile = [&](float width) {
+        for (int d = 0; d < 5; ++d) {
+            const float u = (static_cast<float>(d) - 2.0f) / 2.0f;
+            disc(onHead(width * 0.17f * static_cast<float>(d - 2), 0.32f + 0.1f * (1.0f - u * u)), {0.1f, 0.1f, 0.11f},
+                 rh * 0.055f * k);
+        }
+    };
+    // Closed eye: an arc, ^ (bulge up) or u (bulge down).
+    auto closedEye = [&](float side, float bulge) {
+        const float x = side * 0.32f;
+        const float lw = std::max(0.8f, rh * 0.035f * k);
+        stroke({onHead(x - 0.13f * k, eyeY), onHead(x, eyeY + bulge * k), onHead(x + 0.13f * k, eyeY)}, lw, kCoal);
+    };
+    switch (look.face) {
+        case sim::Face::Smile:
+            eyes(0.1f);
+            smile(1.0f);
+            break;
+        case sim::Face::Wink:
+            disc(onHead(-0.32f, eyeY), {0.06f, 0.06f, 0.07f}, rh * 0.1f * k);
+            closedEye(1.0f, -0.07f);
+            smile(1.0f);
+            break;
+        case sim::Face::Surprised: {
+            eyes(0.13f);
+            const float lw = std::max(0.8f, rh * 0.03f * k);
+            for (float side : {-1.0f, 1.0f}) {
+                stroke({onHead(side * 0.2f, -0.37f), onHead(side * 0.33f, -0.42f), onHead(side * 0.46f, -0.37f)}, lw,
+                       kCoal);
+            }
+            for (int d = 0; d < 8; ++d) {
+                const float a = static_cast<float>(d) * kPiF / 4.0f;
+                disc(onHead(-0.04f + 0.13f * std::cos(a) * k, 0.46f + 0.15f * std::sin(a) * k), {0.1f, 0.1f, 0.11f},
+                     rh * 0.045f * k);
+            }
+            break;
+        }
+        case sim::Face::Sleepy: {
+            closedEye(-1.0f, 0.07f);
+            closedEye(1.0f, 0.07f);
+            for (int d = -1; d <= 1; ++d) {
+                disc(onHead(0.12f * static_cast<float>(d), 0.42f), {0.1f, 0.1f, 0.11f}, rh * 0.05f * k);
+            }
+            // A little "z" floating by.
+            const float z = rh * 0.13f * k;
+            const sim::Vec2 zc = onHead(1.0f, -1.05f);
+            stroke({{zc.x - z, zc.y - z}, {zc.x + z, zc.y - z}, {zc.x - z, zc.y + z}, {zc.x + z, zc.y + z}},
+                   std::max(0.8f, rh * 0.035f * k), {0.55f, 0.72f, 0.98f});
+            break;
+        }
+        case sim::Face::Rosy:
+            for (float side : {-1.0f, 1.0f}) {
+                disc(onHead(side * 0.52f, 0.16f), {1.0f, 0.45f, 0.52f}, rh * 0.15f * k, 0.0f, 0.55f);
+            }
+            eyes(0.1f);
+            smile(1.15f);
+            break;
+        case sim::Face::Count:
+            break;
+    }
+
+    // --- nose ----------------------------------------------------------------
+    const sim::Vec2 nb = onHead(0.02f, 0.06f);
+    auto carrot = [&](float halfLength, float halfWidth, float angle) {
+        const float nl = rh * halfLength * k;
+        out.push_back(mk(nb.x + std::cos(angle) * nl, nb.y + std::sin(angle) * nl, nl, rh * halfWidth * k, angle,
+                         0.98f, 0.52f, 0.12f, 1.0f, 0.0f, kTriangle, 0.0f));
+    };
+    switch (look.nose) {
+        case sim::Nose::Carrot:
+            carrot(0.38f, 0.11f, 0.12f);
+            break;
+        case sim::Nose::LongCarrot:
+            carrot(0.72f, 0.1f, 0.05f);
+            break;
+        case sim::Nose::Coal:
+            disc(onHead(0.04f, 0.06f), kCoal, rh * 0.11f * k, 0.4f);
+            break;
+        case sim::Nose::Red: {
+            const sim::Vec2 c = onHead(0.04f, 0.06f);
+            const float g = rh * 0.5f * k;
+            out.push_back(mk(c.x, c.y, g, g, 0.0f, 1.0f, 0.15f, 0.1f, 0.8f, 0.0f, kGlow, 0.0f));
+            disc(c, {0.9f, 0.08f, 0.08f}, rh * 0.15f * k, 0.7f);
+            break;
+        }
+        case sim::Nose::Count:
+            break;
+    }
+
+    // --- hat (last: it covers the top of the head) ------------------------------
+    switch (look.hat) {
+        case sim::Hat::Bucket: {
+            // Slightly tilted, with a dark rim.
+            const float hb = rh * 0.42f * k, bw = rh * 0.62f * k;
+            const float tilt = -0.18f;
+            const sim::Vec2 bottom = onHead(0.1f, -0.62f);
+            const sim::Vec2 up{std::sin(tilt), -std::cos(tilt)};
+            const sim::Vec2 bc = bottom + up * hb;
+            out.push_back(mk(bc.x, bc.y, bw, hb, tilt, 0.42f, 0.47f, 0.55f, 1.0f, 0.35f, kTrapezoid, 0.0f));
+            bar(bottom, bw * 1.06f, std::max(1.0f, rh * 0.06f), tilt, {0.25f, 0.28f, 0.33f}, 0.3f);
+            break;
+        }
+        case sim::Hat::TopHat: {
+            const float tilt = -0.12f;
+            const sim::Vec2 up{std::sin(tilt), -std::cos(tilt)};
+            const sim::Vec2 bottom = onHead(0.06f, -0.68f);
+            const float ch = rh * 0.5f * k, cw = rh * 0.46f * k;
+            const sim::Vec2 cc = bottom + up * ch;
+            out.push_back(mk(cc.x, cc.y, cw, ch, tilt, 0.13f, 0.13f, 0.15f, 1.0f, 0.4f, kTrapezoid, 0.0f));
+            bar(bottom + up * (rh * 0.14f * k), cw * 0.97f, std::max(1.0f, rh * 0.075f * k), tilt,
+                {0.68f, 0.09f, 0.12f}, 0.2f);
+            bar(bottom, rh * 0.78f * k, std::max(1.0f, rh * 0.07f * k), tilt, {0.09f, 0.09f, 0.1f}, 0.3f);
+            break;
+        }
+        case sim::Hat::Beanie: {
+            constexpr Rgb kKnit{0.2f, 0.42f, 0.82f};
+            constexpr Rgb kWhite{0.96f, 0.96f, 0.98f};
+            const float tilt = -0.1f;
+            const sim::Vec2 up{std::sin(tilt), -std::cos(tilt)};
+            const sim::Vec2 rim = onHead(0.03f, -0.58f);
+            const float bh = rh * 0.25f * k;
+            const sim::Vec2 body = rim + up * bh;
+            out.push_back(mk(body.x, body.y, rh * 0.85f * k, bh, tilt, kKnit.r, kKnit.g, kKnit.b, 1.0f, 0.08f,
+                             kTrapezoid, 0.0f));
+            // Dome sits on the body's top edge (same width), so they read as one.
+            disc(rim + up * (2.0f * bh), kKnit, rh * 0.66f * k, 0.12f);
+            bar(rim + up * (rh * 0.68f * k), rh * 0.62f * k, std::max(0.8f, rh * 0.06f * k), tilt, kWhite, 0.1f);
+            bar(rim, rh * 0.9f * k, rh * 0.16f * k, tilt, {0.13f, 0.29f, 0.62f}, 0.12f);
+            disc(rim + up * (rh * 1.22f * k), kWhite, rh * 0.22f * k, 0.3f);
+            break;
+        }
+        case sim::Hat::Santa: {
+            constexpr Rgb kWhite{0.97f, 0.97f, 0.98f};
+            const float tilt = 0.22f;  // leans right
+            const sim::Vec2 up{std::sin(tilt), -std::cos(tilt)};
+            const float axis = std::atan2(up.y, up.x);
+            const sim::Vec2 rim = onHead(-0.02f, -0.55f);
+            const float hl = rh * 0.62f * k;
+            const sim::Vec2 cone = rim + up * hl;
+            out.push_back(mk(cone.x, cone.y, hl, rh * 0.8f * k, axis, 0.85f, 0.1f, 0.12f, 1.0f, 0.0f, kTriangle, 0.0f));
+            bar(rim, rh * 0.9f * k, rh * 0.17f * k, tilt, kWhite, 0.25f);
+            disc(rim + up * (2.0f * hl), kWhite, rh * 0.19f * k, 0.3f);
+            break;
+        }
+        case sim::Hat::None:
+        case sim::Hat::Count:
+            break;
+    }
+}
+
 }  // namespace
 
 std::vector<Shape> Build(const sim::World& world) {
     std::vector<Shape> out;
     BuildGarlands(world, out);
-    // Snowman decorations pop in when the third ball settles: bucket hat,
-    // carrot nose, button eyes, coal smile, buttons and twig arms.
-    for (const sim::Snowman& m : world.snowmen()) {
-        const sim::Snowball& head = world.snowballs()[m.head];
-        const sim::Snowball& mid = world.snowballs()[m.middle];
-        const float age = static_cast<float>(world.time() - head.decoratedAt);
-        float k = std::clamp(age / 0.5f, 0.0f, 1.0f);
-        k = k * k * (3.0f - 2.0f * k);
-        if (k <= 0.0f) continue;
-        const float rh = head.radius, rm = mid.radius;
-        const sim::Vec2 H = head.pos, M = mid.pos;
-        auto disc = [&](sim::Vec2 c, float r, float g, float b, float rad) {
-            out.push_back(mk(c.x, c.y, rad, rad, 0.0f, r, g, b, 1.0f, 0.25f, 0.0f, 0.0f));
-        };
-        // Twig arms first (behind the middle ball's edge).
-        for (float side : {-1.0f, 1.0f}) {
-            const sim::Vec2 from{M.x + side * rm * 0.75f, M.y - rm * 0.15f};
-            const float len = rm * 0.9f * k;
-            const float ang = side > 0.0f ? -0.45f : 3.14159f + 0.45f;
-            out.push_back(mk(from.x + std::cos(ang) * len * 0.5f, from.y + std::sin(ang) * len * 0.5f, len * 0.5f,
-                               std::max(1.2f, rm * 0.045f), ang, 0.36f, 0.23f, 0.12f, 1.0f, 0.1f, 0.0f, 0.0f));
-        }
-        for (float f : {-0.45f, 0.0f, 0.45f}) disc({M.x, M.y + rm * f}, 0.08f, 0.08f, 0.09f, rm * 0.09f * k);
-        // Bucket hat, slightly tilted, with a dark rim.
-        const float hb = rh * 0.42f * k, bw = rh * 0.62f * k;
-        const float tilt = -0.18f;
-        const sim::Vec2 bucketBottom{H.x + rh * 0.1f, H.y - rh * 0.62f};
-        const sim::Vec2 up{std::sin(tilt), -std::cos(tilt)};
-        const sim::Vec2 bc = bucketBottom + up * hb;
-        out.push_back(mk(bc.x, bc.y, bw, hb, tilt, 0.42f, 0.47f, 0.55f, 1.0f, 0.35f, 2.0f, 0.0f));
-        out.push_back(mk(bucketBottom.x, bucketBottom.y, bw * 1.06f, std::max(1.0f, rh * 0.06f), tilt, 0.25f,
-                           0.28f, 0.33f, 1.0f, 0.3f, 0.0f, 0.0f));
-        // Eyes and a coal smile.
-        for (float side : {-1.0f, 1.0f}) disc({H.x + side * rh * 0.32f, H.y - rh * 0.18f}, 0.06f, 0.06f, 0.07f, rh * 0.1f * k);
-        for (int d = 0; d < 5; ++d) {
-            const float u = (static_cast<float>(d) - 2.0f) / 2.0f;
-            disc({H.x + rh * 0.17f * static_cast<float>(d - 2), H.y + rh * (0.32f + 0.1f * (1.0f - u * u))}, 0.1f, 0.1f,
-                0.11f, rh * 0.055f * k);
-        }
-        // Carrot nose pointing right, slightly down.
-        const float nl = rh * 0.38f * k;
-        const float na = 0.12f;
-        const sim::Vec2 nb{H.x + rh * 0.02f, H.y + rh * 0.06f};
-        out.push_back(mk(nb.x + std::cos(na) * nl, nb.y + std::sin(na) * nl, nl, rh * 0.11f * k, na, 0.98f, 0.52f,
-                           0.12f, 1.0f, 0.0f, 1.0f, 0.0f));
-    }
+    for (const sim::Snowman& m : world.snowmen()) BuildSnowman(world, m, out);
 
     // The wiper: arm, blade holder, rubber blade and the pivot cap. While it
     // moves, the outer half of the blade flexes back against the motion and

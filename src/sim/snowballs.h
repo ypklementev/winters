@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "sim/snowman_look.h"
 #include "sim/types.h"
 
 namespace sim {
@@ -29,6 +30,7 @@ struct Snowball {
     float settleTime = 0.0f;   // how long it has rested on a candidate parent
     std::uint32_t settleOn = 0;
     double decoratedAt = -1.0; // world time it became a snowman's head (-1 = not)
+    SnowmanOverride look;      // this snowman's own outfit (worn while the ball is a head)
 
     // Moved by someone else this step (cursor or parent): infinite mass.
     bool kinematic() const { return held || parent != 0; }

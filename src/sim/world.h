@@ -10,6 +10,7 @@
 #include "sim/garlands.h"
 #include "sim/rng.h"
 #include "sim/snowballs.h"
+#include "sim/snowman_look.h"
 #include "sim/surfaces.h"
 #include "sim/types.h"
 #include "sim/wind.h"
@@ -85,6 +86,24 @@ public:
     bool holdingSomething() const { return holdingSnowball() || wiperHeld_; }
     HitKind hitTest(Vec2 p) const;
 
+    // --- snowmen ------------------------------------------------------------
+    void setSnowmanStyle(const SnowmanStyle& s) { snowmanStyle_ = sanitize(s); }
+    const SnowmanStyle& snowmanStyle() const { return snowmanStyle_; }
+    // The snowman under p (any of its balls or its hat), as its head ball's
+    // id; 0 = none. Snowmen are addressed by head id: indices change every step.
+    std::uint32_t snowmanAt(Vec2 p) const;
+    // A snowman's own choices; false if there is no such snowman (any more).
+    bool snowmanOverride(std::uint32_t headId, SnowmanOverride* out) const;
+    bool setSnowmanOverride(std::uint32_t headId, const SnowmanOverride& own);
+    // v = -1: as in the general style.
+    bool setSnowmanPart(std::uint32_t headId, SnowmanPart part, int v);
+    // Picks a random variant of every part for this snowman.
+    bool randomizeSnowman(std::uint32_t headId);
+    SnowmanLook lookOf(const Snowman& m) const;
+    // Three stacked balls standing on whatever is below `base` (the bottom
+    // ball's lowest point). For previews and tests. Returns the head's id.
+    std::uint32_t spawnSnowman(Vec2 base, float baseRadius);
+
     // --- garlands -------------------------------------------------------------
     void setGarlandConfig(const GarlandConfig& cfg) { garlandCfg_ = cfg; }
     const GarlandConfig& garlandConfig() const { return garlandCfg_; }
@@ -142,6 +161,7 @@ private:
     void shatter(std::size_t i);
     bool isAncestor(std::uint32_t maybeAncestor, const Snowball& b) const;
     int ballIndex(std::uint32_t id) const;  // fast findBall (balls_ is sorted by id)
+    Snowball* snowmanHead(std::uint32_t headId);  // null unless it heads a snowman now
     int rootOf(std::size_t i) const;  // the free ball a glued cluster hangs from
     float pileCap(const Surface& s) const;  // max pile height on this surface
     // False for screen bottoms and taskbars in EZ mode (balls still collide).
@@ -181,6 +201,7 @@ private:
 
     std::vector<Snowball> balls_;
     std::vector<Snowman> snowmen_;
+    SnowmanStyle snowmanStyle_;
     std::uint32_t nextBallId_ = 1;
 };
 

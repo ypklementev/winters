@@ -4,6 +4,7 @@
 
 #include <algorithm>
 
+#include "sim/snowman_look.h"
 #include "sim/world.h"
 
 namespace sim {
@@ -24,6 +25,7 @@ struct UserSettings {
     GarlandColors garland = GarlandColors::Off;
     GarlandBlink garlandBlink = GarlandBlink::Twinkle;
     bool pauseFullscreen = false;  // pause while a full-screen app is in front
+    SnowmanStyle snowman;          // how new snowmen are dressed
 };
 
 inline UserSettings sanitize(UserSettings s) {
@@ -32,6 +34,7 @@ inline UserSettings sanitize(UserSettings s) {
     s.windStrength = std::clamp(s.windStrength, 1, 3);
     s.garland = static_cast<GarlandColors>(std::clamp(static_cast<int>(s.garland), 0, 3));
     s.garlandBlink = static_cast<GarlandBlink>(std::clamp(static_cast<int>(s.garlandBlink), 0, 2));
+    s.snowman = sanitize(s.snowman);
     return s;
 }
 
