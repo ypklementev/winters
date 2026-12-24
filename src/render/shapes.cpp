@@ -1,9 +1,11 @@
 #include "render/shapes.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <initializer_list>
+#include <iterator>
 
 #include "sim/world.h"
 
@@ -116,6 +118,43 @@ void BuildGarlands(const sim::World& world, std::vector<Shape>& out) {
 
 
 constexpr Rgb kCoal{0.08f, 0.08f, 0.09f};
+
+// Any triangle (flat): the edge a-b becomes the base, c the apex.
+void Triangle(std::vector<Shape>& out, sim::Vec2 a, sim::Vec2 b, sim::Vec2 c, Rgb col) {
+    const sim::Vec2 e = b - a;
+    const float len = sim::length(e);
+    if (len < 1e-4f) return;
+    sim::Vec2 dir = e * (1.0f / len);
+    sim::Vec2 perp{-dir.y, dir.x};  // the shape's local +y
+    const sim::Vec2 m = (a + b) * 0.5f;
+    float ay = sim::dot(c - m, perp);
+    if (ay > 0.0f) {  // the apex must be on the local -y side
+        dir = dir * -1.0f;
+        perp = perp * -1.0f;
+        ay = -ay;
+    }
+    if (ay > -1e-4f) return;
+    const float hl = len * 0.5f, hw = -ay * 0.5f;
+    const sim::Vec2 o = m + perp * (ay * 0.5f);
+    Shape sh = mk(o.x, o.y, hl, hw, std::atan2(dir.y, dir.x), col.r, col.g, col.b, 1.0f, 0.0f, kAnyTriangle, 0.0f);
+    sh.extra = sim::dot(c - m, dir) / hl;
+    out.push_back(sh);
+}
+
+// A polygon that is star-shaped around `centre`, as a fan of triangles.
+template <typename Points>
+void Polygon(std::vector<Shape>& out, const Points& pts, sim::Vec2 centre, Rgb col) {
+    for (std::size_t i = 0; i < pts.size(); ++i) Triangle(out, pts[i], pts[(i + 1) % pts.size()], centre, col);
+}
+
+// Round-cornered line through the points (closed: back to the first one).
+template <typename Points>
+void Stroke(std::vector<Shape>& out, const Points& pts, float halfWidth, Rgb col, bool closed) {
+    const std::size_t n = pts.size();
+    for (std::size_t i = 0; i + 1 < n + (closed ? 1u : 0u); ++i) {
+        Capsule(out, pts[i], pts[(i + 1) % n], halfWidth, col, 0.05f, 1.0f);
+    }
+}
 constexpr float kPiF = 3.14159265f;
 
 sim::Vec2 Dir(float angle) { return {std::cos(angle), std::sin(angle)}; }
@@ -366,12 +405,124 @@ void BuildSnowman(const sim::World& world, const sim::Snowman& m, std::vector<Sh
     }
 }
 
+
+// The round snowman (a big ball on two small legs), after the artwork
+// Snowman.svg: body circle centre (136, 137), radius 90 in its units. He looks
+// left, wears a red bucket and two odd buttons for eyes. His look is fixed.
+void BuildRoundSnowman(const sim::World& world, const sim::RoundSnowman& m, std::vector<Shape>& out) {
+    const sim::Snowball& body = world.snowballs()[m.body];
+    const float age = static_cast<float>(world.time() - body.decoratedAt);
+    float k = std::clamp(age / 0.5f, 0.0f, 1.0f);
+    k = k * k * (3.0f - 2.0f * k);
+    if (k <= 0.0f) return;
+    const float R = body.radius;
+    // Artwork units -> screen.
+    auto at = [&](float x, float y) {
+        return sim::Vec2{body.pos.x + (x - 136.07f) / 90.0f * R, body.pos.y + (y - 137.0f) / 90.0f * R};
+    };
+    auto u = [&](float v) { return v / 90.0f * R * k; };  // a size, popping in
+    auto rgb = [](unsigned hex) {
+        return Rgb{static_cast<float>((hex >> 16) & 0xFF) / 255.0f, static_cast<float>((hex >> 8) & 0xFF) / 255.0f,
+                   static_cast<float>(hex & 0xFF) / 255.0f};
+    };
+    auto disc = [&](sim::Vec2 c, Rgb col, float rad, float shine = 0.2f) {
+        out.push_back(mk(c.x, c.y, rad, rad, 0.0f, col.r, col.g, col.b, 1.0f, shine, kCapsule, 0.0f));
+    };
+    auto polyline = [&](std::initializer_list<sim::Vec2> pts, float halfWidth, Rgb col) {
+        const sim::Vec2* prev = nullptr;
+        for (const sim::Vec2& p : pts) {
+            if (prev) Capsule(out, *prev, p, halfWidth, col, 0.1f, 1.0f);
+            prev = &p;
+        }
+    };
+
+    // Twig arms (Hand_L, Hand_R): a stick and three fingers each.
+    const Rgb twig = rgb(0x7A4104);
+    const float tw = std::max(1.0f, u(3.0f));
+    for (const auto& arm : {std::array<sim::Vec2, 5>{at(49.5f, 127.3f), at(22.5f, 121.3f), at(6.0f, 127.3f),
+                                                     at(3.0f, 118.8f), at(16.0f, 105.3f)},
+                            std::array<sim::Vec2, 5>{at(204.1f, 136.5f), at(250.1f, 124.5f), at(256.1f, 108.0f),
+                                                     at(270.1f, 118.0f), at(267.1f, 130.5f)}}) {
+        // The stick grows out of the body as he pops in.
+        const sim::Vec2 hand = arm[0] + (arm[1] - arm[0]) * k;
+        polyline({arm[0], hand}, tw, twig);
+        for (int f = 2; f < 5; ++f) polyline({hand, hand + (arm[f] - arm[1]) * k}, tw, twig);
+    }
+
+    // Smile: a curve of coal dots (centre x, y, radius).
+    static constexpr float kSmile[][3] = {
+        {146.6f, 129.0f, 2.5f}, {142.1f, 135.0f, 2.0f}, {135.6f, 140.5f, 2.5f}, {127.6f, 143.5f, 2.5f},
+        {120.7f, 146.5f, 3.0f}, {112.6f, 146.5f, 2.5f}, {104.1f, 147.0f, 2.0f}, {95.1f, 146.0f, 2.0f},
+        {87.6f, 143.5f, 2.5f},  {80.6f, 140.5f, 2.5f},  {76.1f, 137.0f, 2.0f},  {72.1f, 133.0f, 2.0f},
+        {67.6f, 127.5f, 2.5f},  {65.1f, 122.0f, 2.0f},  {64.1f, 117.0f, 2.0f}};
+    for (const auto& d : kSmile) disc(at(d[0], d[1]), rgb(0x141414), std::max(0.7f, u(d[2])), 0.15f);
+
+    // Button eyes (Eye_R_2 green, Eye_R blue) with four holes each.
+    const Rgb hole{0.9f, 0.94f, 1.0f};
+    struct Eye {
+        float x, y, r, angle;
+        unsigned color;
+    };
+    for (const Eye& e : {Eye{93.5f, 80.5f, 8.2f, 0.55f, 0x63C637}, Eye{129.4f, 93.3f, 10.6f, -0.9f, 0x2166C1}}) {
+        const sim::Vec2 c = at(e.x, e.y);
+        disc(c, rgb(e.color), u(e.r), 0.35f);
+        const float hr = std::max(0.5f, u(e.r * 0.15f)), hd = u(e.r * 0.3f);
+        for (int h = 0; h < 4; ++h) {
+            const float a = e.angle + static_cast<float>(h) * 1.5708f;
+            disc(c + sim::Vec2{std::cos(a), std::sin(a)} * hd, hole, hr, 0.0f);
+        }
+    }
+
+    // Carrot nose and the crumpled red bucket: outlines traced from the
+    // artwork (Carrot_Nose, Bucket), filled flat and stroked like it.
+    static constexpr float kCarrot[][2] = {
+        {47.6f, 84.3f},   {51.5f, 85.2f},   {57.8f, 86.6f},   {65.9f, 88.4f},   {74.9f, 90.4f},   {84.1f, 92.5f},
+        {92.8f, 94.6f},   {100.2f, 96.5f},  {105.6f, 98.0f},  {109.0f, 100.0f}, {111.3f, 103.2f}, {112.4f, 107.0f},
+        {112.4f, 111.2f}, {111.4f, 115.2f}, {109.4f, 118.8f}, {106.6f, 121.3f}, {103.1f, 122.5f}, {97.6f, 121.6f},
+        {89.6f, 118.8f},  {80.1f, 114.4f},  {70.0f, 109.3f},  {60.3f, 104.0f},  {51.8f, 99.0f},   {45.6f, 95.1f},
+        {42.6f, 92.8f},   {41.2f, 89.7f},   {41.5f, 86.6f},   {43.6f, 84.4f}};
+    static constexpr float kBucket[][2] = {
+        {152.2f, 70.1f}, {144.1f, 68.0f}, {136.6f, 64.8f}, {129.9f, 61.2f}, {124.5f, 57.6f}, {120.8f, 54.5f},
+        {119.2f, 50.9f}, {121.7f, 46.1f}, {123.7f, 43.6f}, {125.9f, 41.5f}, {128.5f, 39.9f}, {130.8f, 36.4f},
+        {130.8f, 32.8f}, {133.7f, 30.6f}, {139.5f, 26.7f}, {142.6f, 23.4f}, {145.4f, 20.0f}, {147.6f, 17.0f},
+        {149.1f, 13.3f}, {149.9f, 8.1f},  {152.1f, 3.8f},  {158.8f, 3.0f},  {163.6f, 3.0f},  {168.4f, 3.1f},
+        {173.3f, 3.3f},  {178.2f, 3.8f},  {183.2f, 4.6f},  {187.1f, 6.1f},  {190.8f, 8.7f},  {194.0f, 12.0f},
+        {196.6f, 15.4f}, {198.4f, 18.4f}, {198.9f, 25.2f}, {197.9f, 34.7f}, {196.2f, 46.5f}, {194.2f, 58.3f},
+        {192.1f, 67.6f}, {190.2f, 72.1f}, {183.3f, 73.4f}, {177.6f, 73.3f}, {170.4f, 72.7f}, {161.9f, 71.6f}};
+    static constexpr float kCrease[][2] = {{128.8f, 39.7f}, {131.5f, 38.8f}, {135.2f, 38.0f}, {139.4f, 37.4f},
+                                           {143.8f, 37.2f}, {147.7f, 37.6f}, {152.2f, 38.7f}, {156.2f, 40.1f},
+                                           {159.9f, 41.7f}, {163.4f, 43.2f}, {166.7f, 44.6f}};
+    const float stroke = std::max(0.8f, u(3.0f));
+    // Artwork points around `centre`, shrunk towards it while popping in.
+    auto shape = [&](const auto& src, sim::Vec2 centre) {
+        std::vector<sim::Vec2> pts;
+        pts.reserve(std::size(src));
+        const sim::Vec2 c = at(centre.x, centre.y);
+        for (const auto& q : src) pts.push_back(c + (at(q[0], q[1]) - c) * k);
+        return pts;
+    };
+    {
+        const sim::Vec2 centre{80.8f, 102.6f};
+        const std::vector<sim::Vec2> pts = shape(kCarrot, centre);
+        Polygon(out, pts, at(centre.x, centre.y), rgb(0xFF9B59));
+        Stroke(out, pts, stroke, rgb(0x7C270F), true);
+    }
+    {
+        const sim::Vec2 centre{164.7f, 39.7f};
+        const std::vector<sim::Vec2> pts = shape(kBucket, centre);
+        Polygon(out, pts, at(centre.x, centre.y), rgb(0xFF4848));
+        Stroke(out, pts, stroke, rgb(0x810F0D), true);
+        Stroke(out, shape(kCrease, centre), stroke, rgb(0x810F0D), false);
+    }
+}
+
 }  // namespace
 
 std::vector<Shape> Build(const sim::World& world) {
     std::vector<Shape> out;
     BuildGarlands(world, out);
     for (const sim::Snowman& m : world.snowmen()) BuildSnowman(world, m, out);
+    for (const sim::RoundSnowman& m : world.roundSnowmen()) BuildRoundSnowman(world, m, out);
 
     // The wiper: arm, blade holder, rubber blade and the pivot cap. While it
     // moves, the outer half of the blade flexes back against the motion and

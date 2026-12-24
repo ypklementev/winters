@@ -79,6 +79,8 @@ public:
     const std::vector<Snowball>& snowballs() const { return balls_; }
     // Complete snowmen (indices into snowballs()), refreshed every step.
     const std::vector<Snowman>& snowmen() const { return snowmen_; }
+    // Round snowmen (a big ball on two small legs), refreshed every step.
+    const std::vector<RoundSnowman>& roundSnowmen() const { return roundSnowmen_; }
     double time() const { return time_; }
     float currentWind() const { return windNow_; }
     bool holdingSnowball() const;
@@ -103,6 +105,8 @@ public:
     // Three stacked balls standing on whatever is below `base` (the bottom
     // ball's lowest point). For previews and tests. Returns the head's id.
     std::uint32_t spawnSnowman(Vec2 base, float baseRadius);
+    // A round snowman with its legs standing at `base`. Returns the body's id.
+    std::uint32_t spawnRoundSnowman(Vec2 base, float legRadius);
 
     // --- garlands -------------------------------------------------------------
     void setGarlandConfig(const GarlandConfig& cfg) { garlandCfg_ = cfg; }
@@ -158,6 +162,8 @@ private:
     void removeBall(std::size_t i);  // anything stuck on it falls free
     void followParents();            // stuck balls ride along with their parent
     void stickResting(float dt);     // balls resting on top of another stick to it
+    void findSnowmenAndDress(float dt);
+    bool roundSnowmanHatAt(Vec2 p) const;
     void shatter(std::size_t i);
     bool isAncestor(std::uint32_t maybeAncestor, const Snowball& b) const;
     int ballIndex(std::uint32_t id) const;  // fast findBall (balls_ is sorted by id)
@@ -201,6 +207,7 @@ private:
 
     std::vector<Snowball> balls_;
     std::vector<Snowman> snowmen_;
+    std::vector<RoundSnowman> roundSnowmen_;
     SnowmanStyle snowmanStyle_;
     std::uint32_t nextBallId_ = 1;
 };

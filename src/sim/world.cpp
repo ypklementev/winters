@@ -777,8 +777,8 @@ HitKind World::hitTest(Vec2 p) const {
     for (const Snowball& b : balls_) {
         if (length(b.pos - p) < b.radius + 4.0f * b.scale) return HitKind::Snowball;
     }
-    // A snowman's hat counts too (grabbing it takes the head).
-    if (snowmanAt(p) != 0) return HitKind::Snowball;
+    // A snowman's hat counts too (grabbing it takes the head / body).
+    if (snowmanAt(p) != 0 || roundSnowmanHatAt(p)) return HitKind::Snowball;
     if (wiper_.enabled() && length(wiper_.pivot() - p) < wiper_.pivotRadius() + 4.0f * wiper_.scale()) {
         return HitKind::WiperPivot;
     }
@@ -800,6 +800,18 @@ std::uint32_t World::snowmanAt(Vec2 p) const {
         if (std::abs(p.x - h.pos.x) < h.radius && p.y < h.pos.y && p.y > h.pos.y - h.radius * 1.9f) return h.id;
     }
     return 0;
+}
+
+bool World::roundSnowmanHatAt(Vec2 p) const {
+    // The bucket sits on the right of the top, leaning right.
+    for (const RoundSnowman& m : roundSnowmen_) {
+        const Snowball& b = balls_[m.body];
+        const float r = b.radius;
+        if (p.x > b.pos.x - 0.3f * r && p.x < b.pos.x + 0.9f * r && p.y < b.pos.y && p.y > b.pos.y - 1.5f * r) {
+            return true;
+        }
+    }
+    return false;
 }
 
 Snowball* World::snowmanHead(std::uint32_t headId) {
@@ -882,6 +894,29 @@ std::uint32_t World::spawnSnowman(Vec2 base, float baseRadius) {
         belowRadius = r;
     }
     return below;
+}
+
+std::uint32_t World::spawnRoundSnowman(Vec2 base, float legRadius) {
+    const float scale = scaleAt(base);
+    Snowball l;
+    l.scale = scale;
+    l.radius = legRadius;
+    l.pos = l.prevPos = {base.x - legRadius * 1.05f, base.y - legRadius};
+    const std::uint32_t lid = addBall(l).id;
+    Snowball r = l;
+    r.pos = r.prevPos = {base.x + legRadius * 1.05f, base.y - legRadius};
+    r.parent = lid;
+    r.offset = r.pos - l.pos;
+    addBall(r);
+    Snowball b;
+    b.scale = scale;
+    b.radius = legRadius * 3.0f;
+    const float d = b.radius + legRadius;
+    const float dx = legRadius * 1.05f;
+    b.pos = b.prevPos = {base.x, base.y - legRadius - std::sqrt(d * d - dx * dx)};
+    b.parent = lid;
+    b.offset = b.pos - l.pos;
+    return addBall(b).id;
 }
 
 void World::updateGrab() {
@@ -1249,7 +1284,7 @@ int World::rootOf(std::size_t i) const {
 void World::stickResting(float dt) {
     // Stuck balls slowly settle into the one below, as packed snow does.
     for (Snowball& a : balls_) {
-        if (a.parent == 0 || a.held) continue;
+        if (a.parent == 0 || a.held || a.posed) continue;
         const int k = ballIndex(a.parent);
         if (k < 0) continue;
         const Snowball& b = balls_[static_cast<std::size_t>(k)];
@@ -1325,6 +1360,7 @@ void World::shatter(std::size_t i) {
 void World::stepBalls(float dt) {
     if (balls_.empty()) {
         snowmen_.clear();
+        roundSnowmen_.clear();
         return;
     }
     for (Snowball& b : balls_) {
@@ -1383,12 +1419,75 @@ void World::stepBalls(float dt) {
         ++i;
     }
 
-    // Snowmen: a fresh one gets its hat, nose and eyes (timestamp drives the
-    // renderer's pop-in animation).
+    findSnowmenAndDress(dt);
+}
+
+void World::findSnowmenAndDress(float dt) {
     snowmen_ = findSnowmen(balls_);
+    roundSnowmen_ = findRoundSnowmen(balls_);
+    for (Snowball& b : balls_) b.posed = false;
+    // Parts of a round snowman that came apart stay one pose group until
+    // they no longer overlap: pulling the sunk-in body out of the legs mustn't
+    // shove the legs through the floor.
+    for (Snowball& b : balls_) {
+        if (b.pose == 0) continue;
+        const bool overlaps = std::any_of(balls_.begin(), balls_.end(), [&](const Snowball& o) {
+            return &o != &b && o.pose == b.pose && length(o.pos - b.pos) < o.radius + b.radius;
+        });
+        if (!overlaps) b.pose = 0;
+    }
+    for (const RoundSnowman& m : roundSnowmen_) {
+        const std::uint32_t id = balls_[m.body].id;
+        balls_[m.body].pose = balls_[m.legLeft].pose = balls_[m.legRight].pose = id;
+    }
+    for (const RoundSnowman& m : roundSnowmen_) {
+        Snowball& body = balls_[m.body];
+        Snowball& l = balls_[m.legLeft];
+        Snowball& r = balls_[m.legRight];
+        // Glue the leg the body isn't stuck to into the same cluster, so the
+        // whole snowman can be carried by a leg.
+        Snowball& carrier = body.parent == l.id ? l : r;
+        Snowball& other = &carrier == &l ? r : l;
+        if (rootOf(m.legLeft) != rootOf(m.legRight) && other.parent == 0 && !isAncestor(other.id, carrier)) {
+            other.parent = carrier.id;
+            other.offset = other.pos - carrier.pos;
+            other.vel = carrier.vel;
+        }
+        // Settle into his pose: the legs spread apart and the body sinks
+        // between them until the leg centres lie on its rim (as in the
+        // artwork), while the body still clears the ground. Both hang off the
+        // leg the cluster stands on.
+        const int root = rootOf(m.body);
+        Snowball* stand = root == static_cast<int>(m.legLeft)    ? &l
+                          : root == static_cast<int>(m.legRight) ? &r
+                                                                 : nullptr;
+        if (!stand) continue;  // hangs off some other ball glued to his side
+        Snowball& free = stand == &l ? r : l;
+        for (Snowball* s : {&body, &free}) {
+            if (s->parent == stand->id) continue;
+            s->parent = stand->id;
+            s->offset = s->pos - stand->pos;
+        }
+        const float R = body.radius;
+        const float legR = 0.5f * (l.radius + r.radius);
+        const float cosA = std::clamp(1.05f - legR / R, 0.8f, 0.97f);  // angle of the legs from straight down
+        const float sinA = std::sqrt(1.0f - cosA * cosA);
+        const float side = stand == &l ? 1.0f : -1.0f;  // towards the other leg
+        const Vec2 wantBody{side * R * sinA, -R * cosA};
+        const Vec2 wantFree{side * 2.0f * R * sinA, stand->radius - free.radius};  // bottoms level
+        body.posed = free.posed = true;
+        const float ease = 1.0f - std::exp(-dt / kMergeTime);
+        body.offset = body.offset + (wantBody - body.offset) * ease;
+        free.offset = free.offset + (wantFree - free.offset) * ease;
+        body.pos = stand->pos + body.offset;
+        free.pos = stand->pos + free.offset;
+    }
+    // A fresh snowman gets dressed (the timestamp drives the renderer's pop-in).
     for (Snowball& b : balls_) {
         const bool head = std::any_of(snowmen_.begin(), snowmen_.end(),
-                                      [&](const Snowman& m) { return &balls_[m.head] == &b; });
+                                      [&](const Snowman& m) { return &balls_[m.head] == &b; }) ||
+                          std::any_of(roundSnowmen_.begin(), roundSnowmen_.end(),
+                                      [&](const RoundSnowman& m) { return &balls_[m.body] == &b; });
         if (!head) b.decoratedAt = -1.0;
         else if (b.decoratedAt < 0.0) b.decoratedAt = time_;
     }
@@ -1430,6 +1529,7 @@ void World::clear() {
     }
     balls_.clear();
     snowmen_.clear();
+    roundSnowmen_.clear();
     mittenCarry_ = 0.0f;
     plowCarry_ = 0.0f;
     wiperHeld_ = false;

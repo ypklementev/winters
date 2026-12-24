@@ -182,8 +182,10 @@ float4 ps_pile(PileOut i) : SV_Target {
 // ---------------------------------------------------------------------------
 // Solid shapes (wiper, snowman decorations):
 // a = (centre.x, centre.y, halfLength, halfWidth), b = (angle, r, g, b),
-// c = (alpha, shine, type, 0). type 0 = capsule, 1 = triangle pointing +x
-// (carrot), 2 = trapezoid narrower at the top (bucket), 3 = glow halo. AA via signed distance.
+// c = (alpha, shine, type, extra). type 0 = capsule, 1 = triangle pointing +x
+// (carrot), 2 = trapezoid narrower at the top (bucket), 3 = glow halo,
+// 4 = any triangle: base from (-hl, hw) to (hl, hw), apex (extra * hl, -hw),
+// flat, bleeding ~0.6 px so fans of them (polygons) show no seams. AA via signed distance.
 // ---------------------------------------------------------------------------
 struct ShapeIn {
     float4 a : SHAPE0;
@@ -198,11 +200,14 @@ struct ShapeOut {
     float2 size : TEXCOORD1;   // (halfLength, halfWidth)
     float4 color : TEXCOORD2;
     float2 style : TEXCOORD3;  // (shine, type)
+    float apex : TEXCOORD4;    // type 4: apex x / halfLength
 };
 
 ShapeOut vs_shape(ShapeIn i) {
     float2 corner = float2((i.vid & 1) ? 1.0 : -1.0, (i.vid & 2) ? 1.0 : -1.0);
-    float2 local = corner * (i.a.zw + 1.0);
+    float2 ext = i.a.zw;
+    if (i.c.z > 3.5) ext.x *= max(1.0, abs(i.c.w));  // the apex may lie past the base's ends
+    float2 local = corner * (ext + 1.0);
     float s, c;
     sincos(i.b.x, s, c);
     ShapeOut o;
@@ -211,16 +216,30 @@ ShapeOut vs_shape(ShapeIn i) {
     o.size = i.a.zw;
     o.color = float4(i.b.yzw, i.c.x);
     o.style = i.c.yz;
+    o.apex = i.c.w;
     return o;
 }
 
 float edgeDist(float2 p, float2 a, float2 n) { return dot(p - a, normalize(n)); }
+
+// Signed distance to the line through a and b, positive away from `inside`.
+float sideDist(float2 p, float2 a, float2 b, float2 inside) {
+    float2 n = normalize(float2(b.y - a.y, a.x - b.x));
+    float s = dot(p - a, n);
+    return dot(inside - a, n) > 0.0 ? -s : s;
+}
 
 float4 ps_shape(ShapeOut i) : SV_Target {
     float2 p = i.local;
     float hl = i.size.x, hw = i.size.y;
     float d;
     float3 col = i.color.rgb;
+    if (i.style.y > 3.5) {
+        float2 A = float2(-hl, hw), B = float2(hl, hw), C = float2(i.apex * hl, -hw);
+        d = max(p.y - hw, max(sideDist(p, B, C, A), sideDist(p, C, A, B)));
+        float cover = saturate(1.1 - d) * i.color.a;
+        return float4(saturate(col) * cover, cover);
+    }
     if (i.style.y > 2.5) {
         // Glow (garland bulbs): a soft halo with little alpha, so it mostly
         // adds light to whatever is underneath.

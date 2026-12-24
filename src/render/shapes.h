@@ -13,7 +13,10 @@ namespace shapes {
 
 // kGlow: soft radial halo of radius halfLength, lighter-than-alpha (light
 // from a garland bulb); halfWidth is ignored.
-enum Type { kCapsule = 0, kTriangle = 1, kTrapezoid = 2, kGlow = 3 };
+// kAnyTriangle: base from (-halfLength, halfWidth) to (halfLength, halfWidth),
+// apex at (extra * halfLength, -halfWidth); flat fill that bleeds ~0.6 px, so
+// fans of them make seamless polygons (outline them to hide the bleed).
+enum Type { kCapsule = 0, kTriangle = 1, kTrapezoid = 2, kGlow = 3, kAnyTriangle = 4 };
 
 struct Shape {
     float cx, cy;                 // centre, px
@@ -23,6 +26,7 @@ struct Shape {
     float alpha;
     float shine;
     int type;  // Type
+    float extra = 0.0f;  // kAnyTriangle: apex x / halfLength
 };
 
 std::vector<Shape> Build(const sim::World& world);

@@ -6,7 +6,7 @@
 //   winters_preview [out.png] [seconds] [unitsPerPixel] [snowmen]
 //   unitsPerPixel: 1 = Retina (default), 2 = a 1x display next to a Retina one.
 //   snowmen: a row of snowmen on the dark window wearing every variant of
-//   every part (instead of the rolled snowball).
+//   every part, and a round snowman (instead of the rolled snowball).
 #import <CoreGraphics/CoreGraphics.h>
 #import <Foundation/Foundation.h>
 #import <ImageIO/ImageIO.h>
@@ -115,6 +115,7 @@ int main(int argc, const char** argv) {
                     const float x = (250 + n * 105) * kScale;
                     sim::OverrideLookAt(world, world.spawnSnowman({x, 158 * kScale}, 24 * kScale), n);
                 }
+                world.spawnRoundSnowman({805 * kScale, 158 * kScale}, 9 * kScale);
             }
             if (!snowmen && t < 2.0f) {
                 sim::PointerInput p;
